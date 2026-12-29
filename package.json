@@ -1,0 +1,14 @@
+{
+  "name": "sudoku-studio",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "concurrently -n web,api -c yellow,blue \"npm run dev -w @sudoku/web\" \"npm run dev -w @sudoku/api\"",
+    "dev:web": "npm run dev -w @sudoku/web",
+    "dev:api": "npm run dev -w @sudoku/api",
+    "build": "npm run build -w @sudoku/sudoku && npm run build -w @sudoku/api && npm run build -w @sudoku/web",
+    "typecheck": "npm run typecheck -w @sudoku/sudoku && npm run typecheck -w @sudoku/api && npm run typecheck -w @sudoku/web"
+  },
+  "devDependencies": {"concurrently": "^9.1.2", "typescript": "^5.7.3"}
+}
