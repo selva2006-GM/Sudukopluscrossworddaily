@@ -436,7 +436,7 @@ async def handle_request_validation(request: Request, exc: RequestValidationErro
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.0", "detectors": ["perspective", "grid-lines", "line-projection"]}
+    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.1", "detectors": ["perspective", "grid-lines", "line-projection"]}
 
 
 @app.post("/ocr")
