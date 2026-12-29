@@ -346,80 +346,101 @@ def extract_grid(image):
     return warped, detection_method
 
 
+def _read_single_digit(image, page_segmentation_mode=8):
+    """Read one isolated Sudoku digit and return its OCR confidence."""
+    data = pytesseract.image_to_data(
+        image,
+        config=(
+            f"--oem 3 --psm {page_segmentation_mode} "
+            "-c tessedit_char_whitelist=123456789"
+        ),
+        output_type=pytesseract.Output.DICT
+    )
+
+    candidates = []
+    for token, confidence in zip(data["text"], data["conf"]):
+        try:
+            score = float(confidence)
+        except (ValueError, TypeError):
+            continue
+
+        token = token.strip()
+        if len(token) == 1 and token in "123456789":
+            candidates.append((int(token), score))
+
+    return max(candidates, key=lambda item: item[1]) if candidates else (0, 0)
+
+
 def read_digit(cell):
     height, width = cell.shape
 
-    # Keep most of the glyph while excluding the cell borders.
-    margin_y = int(height * 0.10)
-    margin_x = int(width * 0.10)
-    cell = cell[
-        margin_y:height - margin_y,
-        margin_x:width - margin_x
-    ]
-
+    # Primary crop: keep most of the glyph but remove the grid borders.
+    margin = int(min(height, width) * 0.10)
+    primary = cell[margin:height - margin, margin:width - margin]
     enlarged = cv2.resize(
-        cell, None, fx=4, fy=4,
+        primary, None, fx=3, fy=3,
         interpolation=cv2.INTER_CUBIC
     )
     enlarged = cv2.GaussianBlur(enlarged, (3, 3), 0)
 
-    _, binary = cv2.threshold(
-        enlarged, 0, 255,
-        cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+    # Otsu is unreliable on Sudoku layouts with alternating gray cell fills.
+    # Estimate the cell background locally and threshold below that level.
+    background_level = float(np.median(enlarged))
+    cutoff = int(np.clip(background_level - 60, 100, 190))
+    _, ink_mask = cv2.threshold(
+        enlarged, cutoff, 255, cv2.THRESH_BINARY_INV
     )
 
-    # Very little foreground usually means this is an empty cell. This also
-    # avoids interpreting faint cell shading or border residue as a digit.
-    if cv2.countNonZero(binary) < 8000:
+    # Empty shaded cells should contain almost no dark pixels after the
+    # border crop. This prevents the gray fill from becoming a false clue.
+    ink_count = cv2.countNonZero(ink_mask)
+    if ink_count < 300:
         return 0, 0
 
-    # A white quiet zone keeps the crop edge from being interpreted as ink.
-    ocr_image = cv2.copyMakeBorder(
-        255 - binary, 16, 16, 16, 16,
+    primary_image = cv2.copyMakeBorder(
+        255 - ink_mask, 16, 16, 16, 16,
         cv2.BORDER_CONSTANT, value=255
     )
+    primary_digit, primary_confidence = _read_single_digit(primary_image, 8)
 
-    # Each mode segments an isolated glyph differently. Keep only reasonably
-    # confident single-digit results, then use agreement to reject noise.
-    votes = {}
-    scores = {}
-    for page_segmentation_mode in (8, 10, 13):
-        data = pytesseract.image_to_data(
-            ocr_image,
-            config=(
-                f"--oem 3 --psm {page_segmentation_mode} "
-                "-c tessedit_char_whitelist=123456789"
-            ),
-            output_type=pytesseract.Output.DICT
-        )
+    # Recovery pass: a tighter, larger grayscale crop retains anti-aliased
+    # strokes which may disappear during binarization.
+    recovery_margin = int(min(height, width) * 0.18)
+    recovery = cell[
+        recovery_margin:height - recovery_margin,
+        recovery_margin:width - recovery_margin
+    ]
+    recovery = cv2.resize(
+        recovery, None, fx=4, fy=4,
+        interpolation=cv2.INTER_CUBIC
+    )
+    recovery = cv2.GaussianBlur(recovery, (3, 3), 0)
+    recovery_image = cv2.copyMakeBorder(
+        recovery, 16, 16, 16, 16,
+        cv2.BORDER_CONSTANT, value=255
+    )
+    recovery_digit, recovery_confidence = _read_single_digit(recovery_image, 8)
 
-        pass_digit = 0
-        pass_confidence = -1
-        for digit, confidence in zip(data["text"], data["conf"]):
-            try:
-                confidence = float(confidence)
-            except (ValueError, TypeError):
-                continue
+    # Keep agreeing detections. A single-pass result is retained but its
+    # confidence is preserved so the UI can highlight it for human review.
+    if primary_digit and recovery_digit and primary_digit == recovery_digit:
+        return primary_digit, round(max(primary_confidence, recovery_confidence), 2)
 
-            digit = digit.strip()
-            if (
-                len(digit) == 1
-                and digit in "123456789"
-                and confidence >= 33
-                and confidence > pass_confidence
-            ):
-                pass_digit = int(digit)
-                pass_confidence = confidence
+    if primary_digit and not recovery_digit:
+        return primary_digit, round(primary_confidence, 2)
 
-        if pass_digit:
-            votes[pass_digit] = votes.get(pass_digit, 0) + 1
-            scores[pass_digit] = max(scores.get(pass_digit, 0), pass_confidence)
+    if recovery_digit and not primary_digit:
+        return recovery_digit, round(recovery_confidence, 2)
 
-    if not votes:
-        return 0, 0
+    if primary_digit and recovery_digit and primary_digit != recovery_digit:
+        confidence_gap = abs(primary_confidence - recovery_confidence)
+        if confidence_gap >= 25:
+            if primary_confidence > recovery_confidence:
+                return primary_digit, round(primary_confidence, 2)
+            return recovery_digit, round(recovery_confidence, 2)
 
-    best_digit = max(votes, key=lambda digit: (votes[digit], scores[digit]))
-    return best_digit, round(scores[best_digit], 2)
+    # Conflicting low-confidence predictions are safer left blank.
+    return 0, 0
 
 def recognize_sudoku(image):
     grid_image, detection_method = extract_grid(image)
@@ -463,7 +484,7 @@ async def handle_request_validation(request: Request, exc: RequestValidationErro
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.3", "detectors": ["perspective", "grid-lines", "line-projection"]}
+    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.4", "detectors": ["perspective", "grid-lines", "line-projection"]}
 
 
 @app.post("/ocr")
