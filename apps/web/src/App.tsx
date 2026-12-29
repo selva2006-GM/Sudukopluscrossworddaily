@@ -22,7 +22,8 @@ export default function App() {
   const [mistakes, setMistakes] = useState(0);
   const [showMistakes, setShowMistakes] = useState(true);
   const [message, setMessage] = useState("A little focus goes a long way.");
-  const [showSettings, setShowSettings] = useState(false);\n  const [confirmation, setConfirmation] = useState<null | { kind: "restart" } | { kind: "new"; level: Difficulty }>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [confirmation, setConfirmation] = useState<null | { kind: "restart" } | { kind: "new"; level: Difficulty }>(null);
 
   const conflicts = useMemo(() => getConflicts(grid), [grid]);
   const complete = useMemo(() => isComplete(grid), [grid]);
