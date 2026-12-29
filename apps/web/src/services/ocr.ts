@@ -3,6 +3,8 @@ export interface OCRResult {
   grid: number[][];
   confidence: number[][];
   needs_review: boolean;
+  recognized_count?: number;
+  detection_method?: "perspective" | "grid-lines";
 }
 
 const OCR_BASE_URL = (import.meta.env.VITE_OCR_API_URL || "http://localhost:8000").replace(/\/$/, "");
