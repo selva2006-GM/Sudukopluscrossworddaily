@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2 } from "lucide-react";
+import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2, Grid3X3 } from "lucide-react";
 import { cloneGrid, createEmptyGrid, countSolutions, generatePuzzle, getConflicts, isComplete, solveGrid, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
 import { scanSudoku } from "./services/ocr";
 
