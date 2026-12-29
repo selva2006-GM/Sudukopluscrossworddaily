@@ -372,3 +372,127 @@ button:focus-visible, select:focus-visible, a:focus-visible {
   .top-actions { gap: 7px; }
   .app-shell { padding-inline: 14px; }
 }
+
+
+/* A roomier desktop composition: larger board, centered puzzle column, balanced controls. */
+@media (min-width: 900px) and (min-height: 700px) {
+  .app-shell {
+    max-width: 1400px;
+    padding-inline: clamp(28px, 3.2vw, 52px);
+  }
+  .hero {
+    padding-top: 18px;
+    padding-bottom: 18px;
+  }
+  .hero h1 {
+    font-size: clamp(38px, 3.2vw, 47px);
+    line-height: 1.04;
+  }
+  .game-layout {
+    grid-template-columns: minmax(0, 540px) minmax(330px, 380px);
+    justify-content: center;
+    align-items: center;
+    gap: clamp(38px, 4vw, 62px);
+  }
+  .board-column {
+    width: 100%;
+    align-items: center;
+  }
+  .board-heading,
+  .sudoku-board,
+  .board-footer {
+    width: min(100%, calc(100dvh - 340px));
+    max-width: 500px;
+  }
+  .board-heading {
+    margin-bottom: 9px;
+  }
+  .board-heading h2 {
+    font-size: 23px;
+  }
+  .board-footer {
+    padding-top: 9px;
+    gap: 14px;
+  }
+  .side-panel {
+    width: 100%;
+    max-width: 380px;
+    justify-self: center;
+    gap: 10px;
+  }
+  .timer-card,
+  .progress-card,
+  .number-card,
+  .actions-card {
+    padding: 12px 14px;
+  }
+  .timer-value {
+    font-size: 32px;
+    margin: 7px 0 6px;
+  }
+  .number-pad button {
+    height: 39px;
+  }
+  .bottom-strip {
+    margin-top: 10px;
+    padding: 11px 2px;
+  }
+}
+
+/* Compact, tactile soundtrack controls in the top bar. */
+.top-actions { position: relative; }
+.music-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: #fffdf8;
+  color: #817b70;
+  font-size: 10px;
+  transition: border-color .2s, background .2s, color .2s;
+}
+.music-toggle:hover {
+  border-color: #d7b28c;
+  color: var(--accent-dark);
+  background: #fbf5ec;
+}
+.music-toggle i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c7c1b5;
+}
+.music-toggle.is-playing {
+  border-color: #d8bd9e;
+  background: #f4eadc;
+  color: #99623b;
+}
+.music-toggle.is-playing i {
+  background: #8b9a7c;
+  box-shadow: 0 0 0 3px #8b9a7c20;
+  animation: music-breathe 1.8s ease-in-out infinite;
+}
+.music-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #9b8d7a;
+}
+.music-volume input {
+  width: 66px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+@keyframes music-breathe {
+  0%, 100% { box-shadow: 0 0 0 2px #8b9a7c18; }
+  50% { box-shadow: 0 0 0 5px #8b9a7c08; }
+}
+@media (max-width: 680px) {
+  .music-toggle { min-height: 32px; padding-inline: 9px; }
+  .music-toggle span { display: none; }
+  .music-volume { display: none; }
+}
