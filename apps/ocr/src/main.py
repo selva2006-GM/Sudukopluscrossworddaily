@@ -172,6 +172,122 @@ def _find_grid_bounds(gray):
     ], dtype="float32")
 
 
+
+def _projected_line_centers(mask, projection_axis):
+    """
+    Find strong horizontal/vertical line positions from a morphology mask.
+    projection_axis=1: row positions; projection_axis=0: column positions.
+    """
+    projection = np.count_nonzero(mask, axis=projection_axis)
+    if projection.size == 0 or int(projection.max()) == 0:
+        return []
+
+    span = mask.shape[1] if projection_axis == 1 else mask.shape[0]
+    threshold = max(10, int(projection.max() * 0.22), int(span * 0.035))
+    active = np.flatnonzero(projection >= threshold)
+    if active.size == 0:
+        return []
+
+    groups = []
+    current = [int(active[0])]
+    for index in active[1:]:
+        position = int(index)
+        if position - current[-1] <= 3:
+            current.append(position)
+        else:
+            weights = projection[current].astype(float)
+            center = float(np.average(current, weights=np.maximum(weights, 1)))
+            groups.append((center, float(weights.max())))
+            current = [position]
+
+    weights = projection[current].astype(float)
+    center = float(np.average(current, weights=np.maximum(weights, 1)))
+    groups.append((center, float(weights.max())))
+    return groups
+
+
+def _best_ten_line_window(groups):
+    """Pick ten near-equally-spaced grid lines from a noisy projection."""
+    if len(groups) < 10:
+        return None
+
+    best = None
+    for start in range(len(groups) - 9):
+        window = groups[start:start + 10]
+        positions = np.array([item[0] for item in window], dtype=float)
+        gaps = np.diff(positions)
+        mean_gap = float(gaps.mean())
+        if mean_gap < 5:
+            continue
+
+        irregularity = float(gaps.std() / mean_gap)
+        if irregularity > 0.32:
+            continue
+
+        # Favor large, evenly-spaced boards with strong line responses.
+        strength = float(np.mean([item[1] for item in window]))
+        score = (positions[-1] - positions[0]) * strength / (1 + irregularity * 8)
+        if best is None or score > best[0]:
+            best = (score, positions)
+
+    return None if best is None else best[1]
+
+
+def _find_projected_grid(gray):
+    """
+    Last detection fallback for flat/near-flat Sudoku photos and screenshots.
+    Finds ten horizontal and ten vertical grid lines independently.
+    """
+    height, width = gray.shape[:2]
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+
+    block_size = max(15, min(61, (min(height, width) // 18) | 1))
+    if block_size % 2 == 0:
+        block_size += 1
+
+    adaptive = cv2.adaptiveThreshold(
+        blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY_INV, block_size, 5
+    )
+
+    horizontal_kernel = max(15, width // 40)
+    vertical_kernel = max(15, height // 40)
+    horizontal = cv2.morphologyEx(
+        adaptive, cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (horizontal_kernel, 1))
+    )
+    vertical = cv2.morphologyEx(
+        adaptive, cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (1, vertical_kernel))
+    )
+
+    horizontal_lines = _best_ten_line_window(
+        _projected_line_centers(horizontal, projection_axis=1)
+    )
+    vertical_lines = _best_ten_line_window(
+        _projected_line_centers(vertical, projection_axis=0)
+    )
+
+    if horizontal_lines is None or vertical_lines is None:
+        return None
+
+    x_span = float(vertical_lines[-1] - vertical_lines[0])
+    y_span = float(horizontal_lines[-1] - horizontal_lines[0])
+    if x_span < width * 0.12 or y_span < height * 0.12:
+        return None
+
+    square_ratio = min(x_span, y_span) / max(x_span, y_span)
+    if square_ratio < 0.62:
+        return None
+
+    return np.array([
+        [vertical_lines[0], horizontal_lines[0]],
+        [vertical_lines[-1], horizontal_lines[0]],
+        [vertical_lines[-1], horizontal_lines[-1]],
+        [vertical_lines[0], horizontal_lines[-1]],
+    ], dtype="float32")
+
+
 def extract_grid(image):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
@@ -183,10 +299,15 @@ def extract_grid(image):
         detection_method = "grid-lines"
 
     if corners is None:
+        corners = _find_projected_grid(gray)
+        detection_method = "line-projection"
+
+    if corners is None:
         raise ValueError(
-            "We received the image, but could not locate a complete Sudoku board. "
-            "Try a straight-on photo with all four board edges visible, crop away "
-            "surrounding text, and avoid glare or heavy shadows."
+            f"Sudoku board not detected in this {image.shape[1]}×{image.shape[0]} image. "
+            "The detector could not find the outer board or ten evenly spaced grid lines. "
+            "Crop the image close to the Sudoku square so all 9 rows, all 9 columns, "
+            "and the outside border are visible. Keep the board upright and avoid glare."
         )
 
     corners = order_points(corners)
@@ -280,7 +401,7 @@ def recognize_sudoku(image):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "sudoku-ocr"}
+    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.0", "detectors": ["perspective", "grid-lines", "line-projection"]}
 
 
 @app.post("/ocr")
