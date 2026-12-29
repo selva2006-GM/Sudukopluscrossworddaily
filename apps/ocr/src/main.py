@@ -41,7 +41,7 @@ def _valid_board_quad(contour, image_area):
             continue
 
         area = abs(cv2.contourArea(approx))
-        if area < image_area * 0.055:
+        if area < image_area * 0.12:
             continue
 
         rect = cv2.minAreaRect(approx)
@@ -54,7 +54,8 @@ def _valid_board_quad(contour, image_area):
         if ratio < 0.58:
             continue
 
-        return area, approx.reshape(4, 2)
+        # Favor square board contours over a surrounding sheet of paper.
+        return area * (ratio ** 4), approx.reshape(4, 2)
 
     return None
 
