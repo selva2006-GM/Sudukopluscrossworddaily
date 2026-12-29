@@ -10,21 +10,35 @@ export function createEmptyGrid(): Grid {
   return Array.from({ length: 9 }, () => Array(9).fill(0) as number[]);
 }
 
-function shuffled<T>(items: T[]): T[] {
+function seededRandom(seed: string | number): () => number {
+  let state = typeof seed === "number"
+    ? seed >>> 0
+    : Array.from(seed).reduce((hash, char) => Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0, 2166136261);
+
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shuffled<T>(items: T[], random: () => number = Math.random): T[] {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(random() * (i + 1));
     [copy[i], copy[j]] = [copy[j]!, copy[i]!];
   }
   return copy;
 }
 
-function createSolvedGrid(): Grid {
-  const bands = shuffled([0, 1, 2]);
-  const stacks = shuffled([0, 1, 2]);
-  const rows = bands.flatMap((band) => shuffled([0, 1, 2]).map((offset) => band * 3 + offset));
-  const cols = stacks.flatMap((stack) => shuffled([0, 1, 2]).map((offset) => stack * 3 + offset));
-  const digits = shuffled([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+function createSolvedGrid(random: () => number): Grid {
+  const bands = shuffled([0, 1, 2], random);
+  const stacks = shuffled([0, 1, 2], random);
+  const rows = bands.flatMap((band) => shuffled([0, 1, 2], random).map((offset) => band * 3 + offset));
+  const cols = stacks.flatMap((stack) => shuffled([0, 1, 2], random).map((offset) => stack * 3 + offset));
+  const digits = shuffled([1, 2, 3, 4, 5, 6, 7, 8, 9], random);
 
   return rows.map((row) =>
     cols.map((col) => digits[(row * 3 + Math.floor(row / 3) + col) % 9]!)
@@ -90,8 +104,9 @@ export function countSolutions(input: Grid, limit = 2): number {
   return count;
 }
 
-export function generatePuzzle(difficulty: Difficulty = "easy"): GeneratedPuzzle {
-  const solution = createSolvedGrid();
+export function generatePuzzle(difficulty: Difficulty = "easy", seed?: string | number): GeneratedPuzzle {
+  const random = seed === undefined ? Math.random : seededRandom(seed);
+  const solution = createSolvedGrid(random);
   const puzzle = cloneGrid(solution);
   const targetClues: Record<Difficulty, number> = {
     easy: 38,
@@ -101,7 +116,7 @@ export function generatePuzzle(difficulty: Difficulty = "easy"): GeneratedPuzzle
   };
 
   let clues = 81;
-  for (const index of shuffled(Array.from({ length: 81 }, (_, i) => i))) {
+  for (const index of shuffled(Array.from({ length: 81 }, (_, i) => i), random)) {
     if (clues <= targetClues[difficulty]) break;
 
     const row = Math.floor(index / 9);
