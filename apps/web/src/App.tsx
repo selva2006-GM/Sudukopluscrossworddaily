@@ -61,6 +61,9 @@ export default function App() {
   const [publishAuthor, setPublishAuthor] = useState("Guest");
   const [publishDifficulty, setPublishDifficulty] = useState<Difficulty>("easy");
   const [publishing, setPublishing] = useState(false);
+  const [communitySearch, setCommunitySearch] = useState("");
+  const [communityDifficultyFilter, setCommunityDifficultyFilter] = useState<"all" | Difficulty>("all");
+  const [communitySort, setCommunitySort] = useState<"recent" | "popular">("recent");
 
   const conflicts = useMemo(() => getConflicts(grid), [grid]);
   const complete = useMemo(() => isComplete(grid), [grid]);
@@ -254,6 +257,18 @@ export default function App() {
   const formatTime = (n: number) => `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
   const filled = grid.flat().filter(Boolean).length;
   const progress = Math.round((filled / 81) * 100);
+  const visibleCommunityPuzzles = useMemo(() => {
+    const term = communitySearch.trim().toLocaleLowerCase();
+    return communityPuzzles
+      .filter((item) => {
+        const matchesDifficulty = communityDifficultyFilter === "all" || item.difficulty === communityDifficultyFilter;
+        const matchesSearch = !term || item.title.toLocaleLowerCase().includes(term) || item.author.toLocaleLowerCase().includes(term);
+        return matchesDifficulty && matchesSearch;
+      })
+      .sort((a, b) => communitySort === "popular"
+        ? b.plays - a.plays || new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        : new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  }, [communityPuzzles, communitySearch, communityDifficultyFilter, communitySort]);
 
   return <main className="app-shell">
     <header className="topbar">
@@ -339,8 +354,13 @@ export default function App() {
           <div className="library-panel-heading"><div><span className="section-kicker">COMMUNITY PICKS</span><h3>Recently shared</h3></div><button className="refresh-button" onClick={() => { setCommunityLoading(true); setCommunityError(""); fetchCommunityPuzzles().then(setCommunityPuzzles).catch((error: unknown) => setCommunityError(error instanceof Error ? error.message : "Could not refresh puzzles.")).finally(() => setCommunityLoading(false)); }}><RotateCcw size={14}/> Refresh</button></div>
           {communityNotice && <p className="community-notice"><Check size={14}/> {communityNotice}</p>}
           {communityError && <div className="community-error"><b>Community connection unavailable</b><span>{communityError}</span><small>Set DATABASE_URL in apps/api/.env and restart the API to enable sharing.</small></div>}
-          {communityLoading ? <div className="community-empty">Loading the community library…</div> : communityPuzzles.length === 0 && !communityError ? <div className="community-empty"><Users size={25}/><b>The library is waiting for its first puzzle.</b><span>Be the first to share a grid.</span></div> : <div className="community-grid">
-            {communityPuzzles.map((item) => <article className="community-puzzle-card" key={item.id}>
+          {communityPuzzles.length > 0 && <div className="community-filters">
+            <label className="community-search"><span className="sr-only">Search puzzles</span><input type="search" value={communitySearch} onChange={(event) => setCommunitySearch(event.target.value)} placeholder="Search by title or creator…"/></label>
+            <label><span className="sr-only">Filter by difficulty</span><select value={communityDifficultyFilter} onChange={(event) => setCommunityDifficultyFilter(event.target.value as "all" | Difficulty)}><option value="all">All levels</option><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select></label>
+            <label><span className="sr-only">Sort puzzles</span><select value={communitySort} onChange={(event) => setCommunitySort(event.target.value as "recent" | "popular")}><option value="recent">Newest first</option><option value="popular">Most played</option></select></label>
+          </div>}
+          {communityLoading ? <div className="community-empty">Loading the community library…</div> : communityPuzzles.length === 0 && !communityError ? <div className="community-empty"><Users size={25}/><b>The library is waiting for its first puzzle.</b><span>Be the first to share a grid.</span></div> : visibleCommunityPuzzles.length === 0 && !communityError ? <div className="community-empty"><b>No puzzles match those filters.</b><span>Try another title, creator, or difficulty.</span><button className="clear-filters-button" onClick={() => { setCommunitySearch(""); setCommunityDifficultyFilter("all"); }}>Clear filters</button></div> : <div className="community-grid">
+            {visibleCommunityPuzzles.map((item) => <article className="community-puzzle-card" key={item.id}>
               <div className="community-mini-grid" aria-label="Puzzle preview">{item.puzzle.flat().map((value, index) => <i key={index}>{value || ""}</i>)}</div>
               <div className="community-puzzle-info">
                 <div className="community-puzzle-meta"><span className={`difficulty-pill ${item.difficulty}`}>{item.difficulty}</span><span>{item.plays} plays</span></div>
