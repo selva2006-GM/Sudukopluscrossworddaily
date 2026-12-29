@@ -104,6 +104,51 @@ export function countSolutions(input: Grid, limit = 2): number {
   return count;
 }
 
+
+/**
+ * Return the completed solution for a valid Sudoku grid, or null when it is
+ * invalid or has no solution. Call countSolutions first when uniqueness matters.
+ */
+export function solveGrid(input: Grid): Grid | null {
+  if (input.length !== 9 || input.some((row) => row.length !== 9)) return null;
+  if (getConflicts(input).size > 0) return null;
+
+  const grid = cloneGrid(input);
+
+  function solve(): boolean {
+    let bestRow = -1;
+    let bestCol = -1;
+    let bestCandidates: number[] | null = null;
+
+    for (let row = 0; row < 9; row++) {
+      for (let col = 0; col < 9; col++) {
+        if (grid[row]?.[col] !== 0) continue;
+        const candidates = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+          .filter((value) => isSafe(grid, row, col, value));
+        if (candidates.length === 0) return false;
+        if (bestCandidates === null || candidates.length < bestCandidates.length) {
+          bestRow = row;
+          bestCol = col;
+          bestCandidates = candidates;
+        }
+        if (bestCandidates.length === 1) break;
+      }
+      if (bestCandidates?.length === 1) break;
+    }
+
+    if (bestCandidates === null) return true;
+
+    for (const value of bestCandidates) {
+      grid[bestRow]![bestCol] = value;
+      if (solve()) return true;
+      grid[bestRow]![bestCol] = 0;
+    }
+    return false;
+  }
+
+  return solve() ? cloneGrid(grid) : null;
+}
+
 export function generatePuzzle(difficulty: Difficulty = "easy", seed?: string | number): GeneratedPuzzle {
   const random = seed === undefined ? Math.random : seededRandom(seed);
   const solution = createSolvedGrid(random);
