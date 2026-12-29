@@ -34,3 +34,16 @@ Keep the OCR service running alongside the web app and API. The frontend default
 ## Image guidance
 
 Use a clear, straight-on image where the full 9×9 Sudoku board is visible. The service accepts PNG, JPEG, and WebP images up to 10 MB. OCR results are suggestions: always review and correct the editable grid before publishing.
+
+
+## Troubleshooting a 422 response
+
+The OCR endpoint returns HTTP 422 when the uploaded file is a valid image but no complete Sudoku board can be located. The detector tries perspective contours, joined grid lines, and a projection fallback that searches for ten evenly spaced horizontal and vertical lines.
+
+Check the service version after updating:
+
+```bash
+curl http://localhost:8000/health
+```
+
+The response should include version `0.4.0`. If the scan still fails, copy the exact `detail` message displayed in the Community upload panel. A server access log line containing only `422 Unprocessable Content` does not include the response detail.
