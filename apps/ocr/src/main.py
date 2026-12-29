@@ -2,7 +2,9 @@ import cv2
 import numpy as np
 import pytesseract
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(title="Sudoku Studio OCR")
@@ -399,6 +401,22 @@ def recognize_sudoku(image):
     return grid, confidence, detection_method
 
 
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation(request: Request, exc: RequestValidationError):
+    if request.url.path == "/ocr":
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": (
+                    "The OCR request did not contain a valid image upload. "
+                    "Choose a PNG, JPEG, or WebP file and try again."
+                ),
+                "validation": exc.errors(),
+            },
+        )
+    return JSONResponse(status_code=422, content={"detail": "Request validation failed."})
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.0", "detectors": ["perspective", "grid-lines", "line-projection"]}
@@ -423,8 +441,10 @@ async def upload_sudoku(file: UploadFile = File(...)):
     try:
         grid, confidence, detection_method = recognize_sudoku(image)
     except ValueError as error:
+        print(f"[OCR] Board detection failed for {image.shape[1]}x{image.shape[0]} image: {error}")
         raise HTTPException(422, str(error))
-    except cv2.error:
+    except cv2.error as error:
+        print(f"[OCR] OpenCV failed while processing image: {error}")
         raise HTTPException(
             422,
             "The image could not be processed. Try a smaller, clearer image with the full Sudoku board visible."
