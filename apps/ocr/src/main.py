@@ -1,4 +1,3 @@
-
 import cv2
 import numpy as np
 import pytesseract
@@ -31,57 +30,184 @@ def order_points(points):
     return result
 
 
-def extract_grid(image):
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+def _valid_board_quad(contour, image_area):
+    perimeter = cv2.arcLength(contour, True)
+    if perimeter <= 0:
+        return None
 
-    edges = cv2.Canny(blurred, 40, 150)
+    for epsilon_factor in (0.012, 0.018, 0.025, 0.035):
+        approx = cv2.approxPolyDP(contour, epsilon_factor * perimeter, True)
+        if len(approx) != 4 or not cv2.isContourConvex(approx):
+            continue
+
+        area = abs(cv2.contourArea(approx))
+        if area < image_area * 0.055:
+            continue
+
+        rect = cv2.minAreaRect(approx)
+        width, height = rect[1]
+        if width < 2 or height < 2:
+            continue
+
+        ratio = min(width, height) / max(width, height)
+        # Sudoku boards are square; tolerate perspective and imperfect photos.
+        if ratio < 0.58:
+            continue
+
+        return area, approx.reshape(4, 2)
+
+    return None
+
+
+def _find_quad(gray):
+    image_area = gray.shape[0] * gray.shape[1]
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    candidates = []
+
+    edge_maps = [
+        cv2.Canny(blurred, 35, 130),
+        cv2.Canny(blurred, 55, 180),
+    ]
+
+    # Adaptive threshold works better on shadows and uneven paper lighting.
+    block_size = max(15, min(51, (min(gray.shape[:2]) // 12) | 1))
+    if block_size % 2 == 0:
+        block_size += 1
+    adaptive = cv2.adaptiveThreshold(
+        blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY_INV, block_size, 7
+    )
+    edge_maps.append(adaptive)
+
+    _, otsu = cv2.threshold(
+        blurred, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+    )
+    edge_maps.append(otsu)
+
+    for edge_map in edge_maps:
+        # Join small gaps in the outside border before contour detection.
+        closed = cv2.morphologyEx(
+            edge_map, cv2.MORPH_CLOSE,
+            cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)),
+            iterations=2
+        )
+        contours, _ = cv2.findContours(
+            closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
+        )
+
+        for contour in contours:
+            found = _valid_board_quad(contour, image_area)
+            if found:
+                area, corners = found
+                candidates.append((area, corners))
+
+    if not candidates:
+        return None
+
+    # Prefer the largest roughly-square quadrilateral.
+    return max(candidates, key=lambda item: item[0])[1]
+
+
+def _find_grid_bounds(gray):
+    """Fallback for scans where the outside border is broken or not quadrilateral."""
+    height, width = gray.shape[:2]
+    image_area = height * width
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+
+    block_size = max(15, min(51, (min(height, width) // 12) | 1))
+    if block_size % 2 == 0:
+        block_size += 1
+
+    binary = cv2.adaptiveThreshold(
+        blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY_INV, block_size, 7
+    )
+
+    horizontal_length = max(20, width // 18)
+    vertical_length = max(20, height // 18)
+    horizontal = cv2.morphologyEx(
+        binary, cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (horizontal_length, 1))
+    )
+    vertical = cv2.morphologyEx(
+        binary, cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (1, vertical_length))
+    )
+
+    grid_lines = cv2.add(horizontal, vertical)
+    grid_lines = cv2.dilate(
+        grid_lines, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)),
+        iterations=2
+    )
 
     contours, _ = cv2.findContours(
-        edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
+        grid_lines, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
     )
 
     candidates = []
-
     for contour in contours:
-        perimeter = cv2.arcLength(contour, True)
-        approx = cv2.approxPolyDP(
-            contour, 0.02 * perimeter, True
-        )
+        x, y, box_width, box_height = cv2.boundingRect(contour)
+        area = box_width * box_height
+        if area < image_area * 0.055 or box_width < 80 or box_height < 80:
+            continue
 
-        if len(approx) == 4:
-            area = cv2.contourArea(approx)
+        ratio = min(box_width, box_height) / max(box_width, box_height)
+        if ratio < 0.58:
+            continue
 
-            if area > image.shape[0] * image.shape[1] * 0.10:
-                candidates.append((area, approx))
+        # A stronger square match is preferred when several line groups exist.
+        score = area * ratio
+        candidates.append((score, x, y, box_width, box_height))
 
     if not candidates:
+        return None
+
+    _, x, y, box_width, box_height = max(candidates, key=lambda item: item[0])
+    return np.array([
+        [x, y],
+        [x + box_width - 1, y],
+        [x + box_width - 1, y + box_height - 1],
+        [x, y + box_height - 1],
+    ], dtype="float32")
+
+
+def extract_grid(image):
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+    corners = _find_quad(gray)
+    detection_method = "perspective"
+
+    if corners is None:
+        corners = _find_grid_bounds(gray)
+        detection_method = "grid-lines"
+
+    if corners is None:
         raise ValueError(
-            "Sudoku grid not detected. Upload a clearer image "
-            "or crop it around the Sudoku board."
+            "We received the image, but could not locate a complete Sudoku board. "
+            "Try a straight-on photo with all four board edges visible, crop away "
+            "surrounding text, and avoid glare or heavy shadows."
         )
 
-    _, largest = max(candidates, key=lambda item: item[0])
+    corners = order_points(corners)
+    target = np.array([
+        [0, 0],
+        [899, 0],
+        [899, 899],
+        [0, 899],
+    ], dtype="float32")
 
-    corners = order_points(largest.reshape(4, 2))
-
-    warped = cv2.getPerspectiveTransform(
-        corners,
-        np.array([
-            [0, 0],
-            [900, 0],
-            [900, 900],
-            [0, 900]
-        ], dtype="float32")
+    transform = cv2.getPerspectiveTransform(corners, target)
+    warped = cv2.warpPerspective(
+        image, transform, (900, 900),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REPLICATE
     )
 
-    return cv2.warpPerspective(image, warped, (900, 900))
+    return warped, detection_method
 
 
 def read_digit(cell):
     height, width = cell.shape
-
-    # Remove grid boundaries around the cell.
     margin_y = int(height * 0.18)
     margin_x = int(width * 0.18)
 
@@ -94,35 +220,32 @@ def read_digit(cell):
         cell, None, fx=3, fy=3,
         interpolation=cv2.INTER_CUBIC
     )
+    enlarged = cv2.GaussianBlur(enlarged, (3, 3), 0)
 
     _, binary = cv2.threshold(
         enlarged, 0, 255,
         cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
     )
 
-    # Ignore empty cells.
     if cv2.countNonZero(binary) < 35:
         return 0, 0
 
     data = pytesseract.image_to_data(
         255 - binary,
-        config="--psm 10 -c tessedit_char_whitelist=123456789",
+        config="--oem 3 --psm 10 -c tessedit_char_whitelist=123456789",
         output_type=pytesseract.Output.DICT
     )
 
     best_digit = 0
     best_confidence = 0
 
-    for digit, confidence in zip(
-        data["text"], data["conf"]
-    ):
+    for digit, confidence in zip(data["text"], data["conf"]):
         try:
             confidence = float(confidence)
         except (ValueError, TypeError):
             continue
 
         digit = digit.strip()
-
         if digit in "123456789" and confidence > best_confidence:
             best_digit = int(digit)
             best_confidence = confidence
@@ -131,8 +254,7 @@ def read_digit(cell):
 
 
 def recognize_sudoku(image):
-    grid_image = extract_grid(image)
-
+    grid_image, detection_method = extract_grid(image)
     grid = []
     confidence = []
 
@@ -145,16 +267,14 @@ def recognize_sudoku(image):
                 row * 100:(row + 1) * 100,
                 col * 100:(col + 1) * 100
             ]
-
             digit, score = read_digit(cell)
-
             row_values.append(digit)
             row_confidence.append(score)
 
         grid.append(row_values)
         confidence.append(row_confidence)
 
-    return grid, confidence
+    return grid, confidence, detection_method
 
 
 @app.get("/health")
@@ -164,37 +284,42 @@ def health():
 
 @app.post("/ocr")
 async def upload_sudoku(file: UploadFile = File(...)):
-    if file.content_type not in (
-        "image/png", "image/jpeg", "image/webp"
-    ):
+    allowed_types = {"image/png", "image/jpeg", "image/webp"}
+    if file.content_type not in allowed_types:
         raise HTTPException(400, "Upload a PNG, JPEG or WebP image.")
 
     content = await file.read()
-
+    if not content:
+        raise HTTPException(400, "The uploaded image is empty.")
     if len(content) > 10 * 1024 * 1024:
         raise HTTPException(413, "Image must be under 10 MB.")
 
-    image = cv2.imdecode(
-        np.frombuffer(content, np.uint8),
-        cv2.IMREAD_COLOR
-    )
-
+    image = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
     if image is None:
-        raise HTTPException(400, "Invalid image.")
+        raise HTTPException(400, "The uploaded file could not be decoded as an image.")
 
     try:
-        grid, confidence = recognize_sudoku(image)
-
-        return {
-            "success": True,
-            "grid": grid,
-            "confidence": confidence,
-            "needs_review": any(
-                0 < confidence[r][c] < 65
-                for r in range(9)
-                for c in range(9)
-            )
-        }
-
+        grid, confidence, detection_method = recognize_sudoku(image)
     except ValueError as error:
         raise HTTPException(422, str(error))
+    except cv2.error:
+        raise HTTPException(
+            422,
+            "The image could not be processed. Try a smaller, clearer image with the full Sudoku board visible."
+        )
+
+    recognized_count = sum(value != 0 for row in grid for value in row)
+    low_confidence = any(
+        grid[row][col] != 0 and confidence[row][col] < 65
+        for row in range(9)
+        for col in range(9)
+    )
+
+    return {
+        "success": True,
+        "grid": grid,
+        "confidence": confidence,
+        "needs_review": low_confidence,
+        "recognized_count": recognized_count,
+        "detection_method": detection_method,
+    }
