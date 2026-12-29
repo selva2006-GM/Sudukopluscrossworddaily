@@ -403,10 +403,26 @@ export default function App() {
 
     try {
       const result = await scanSudoku(file);
-      const isValidGrid = result.grid.every((row) =>
-        row.length === 9 && row.every((value) => Number.isInteger(value) && value >= 0 && value <= 9)
+      const invalidRowIndex = result.grid.findIndex(
+        (row) => !Array.isArray(row) || row.length !== 9
       );
-      if (!isValidGrid) throw new Error("The scanner returned invalid cell values. Try another image.");
+      if (invalidRowIndex !== -1) {
+        const row = result.grid[invalidRowIndex];
+        throw new Error(
+          `OCR returned an invalid row ${invalidRowIndex + 1} (${Array.isArray(row) ? row.length : "not an array"} cells; expected 9).`
+        );
+      }
+
+      const invalidCell = result.grid
+        .flatMap((row, rowIndex) => row.map((value, colIndex) => ({ value, rowIndex, colIndex })))
+        .find(({ value }) => !Number.isInteger(value) || value < 0 || value > 9);
+
+      if (invalidCell) {
+        const { value, rowIndex, colIndex } = invalidCell;
+        throw new Error(
+          `OCR returned invalid value "${String(value)}" (${typeof value}) at row ${rowIndex + 1}, column ${colIndex + 1}. Update and restart the OCR service, then scan again.`
+        );
+      }
       setCustomGrid(cloneGrid(result.grid));
       setOcrConfidence(result.confidence);
       setOcrNeedsReview(result.needs_review);
