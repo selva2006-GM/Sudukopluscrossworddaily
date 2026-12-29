@@ -32,6 +32,21 @@ def order_points(points):
     return result
 
 
+
+def _find_contours_compat(image, mode, method):
+    """Support both OpenCV 3 (three return values) and OpenCV 4+ (two)."""
+    result = cv2.findContours(image, mode, method)
+    if len(result) == 2:
+        contours, hierarchy = result
+    elif len(result) == 3:
+        _legacy_image, contours, hierarchy = result
+    else:
+        raise RuntimeError(
+            f"Unexpected cv2.findContours return format: {len(result)} values"
+        )
+    return contours, hierarchy
+
+
 def _valid_board_quad(contour, image_area):
     perimeter = cv2.arcLength(contour, True)
     if perimeter <= 0:
@@ -94,7 +109,7 @@ def _find_quad(gray):
             cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)),
             iterations=2
         )
-        contours, _ = cv2.findContours(
+        contours, _ = _find_contours_compat(
             closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
         )
 
@@ -143,7 +158,7 @@ def _find_grid_bounds(gray):
         iterations=2
     )
 
-    contours, _ = cv2.findContours(
+    contours, _ = _find_contours_compat(
         grid_lines, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
     )
 
