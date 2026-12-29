@@ -26,3 +26,9 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check OCR service syntax
+        run: python -m compileall -q apps/ocr/src
