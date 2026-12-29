@@ -573,13 +573,91 @@ export default function App() {
         <div className="community-count"><Users size={17}/><span>{communityPuzzles.length} <small>shared puzzles</small></span></div>
       </div>
       <div className="community-layout">
-        <form className="publish-card" onSubmit={publishPuzzle}>
-          <div className="publish-card-heading"><span className="section-kicker">CONTRIBUTE A GRID</span><h3>Share a puzzle</h3><p>Create a unique puzzle and add it to the public library.</p></div>
-          <label>Puzzle title<input value={publishTitle} onChange={(event) => setPublishTitle(event.target.value)} minLength={3} maxLength={60} placeholder="e.g. A quiet Sunday" required/></label>
-          <label>Display name<input value={publishAuthor} onChange={(event) => setPublishAuthor(event.target.value)} minLength={2} maxLength={32} placeholder="Guest"/></label>
-          <label>Difficulty<select value={publishDifficulty} onChange={(event) => setPublishDifficulty(event.target.value as Difficulty)}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select></label>
-          <button className="new-game-button publish-button" type="submit" disabled={publishing || publishTitle.trim().length < 3}>{publishing ? "Publishing…" : <><Sparkles size={15}/> Publish puzzle</>}</button>
-          <p className="publish-note">Your puzzle will be public. Account sign-in and ownership controls will be added in a later phase.</p>
+        <form className="publish-card custom-puzzle-card" onSubmit={publishPuzzle}>
+          <div className="publish-card-heading">
+            <span className="section-kicker">YOUR OWN SUDOKU</span>
+            <h3>Build a custom puzzle</h3>
+            <p>Enter the clues yourself or scan a Sudoku image. Check the grid, then share it with the community.</p>
+          </div>
+
+          <div className="custom-source-tabs" role="tablist" aria-label="Custom puzzle input method">
+            <button type="button" role="tab" aria-selected={customSource === "manual"} className={customSource === "manual" ? "active" : ""} onClick={() => setCustomSource("manual")}><Grid3X3 size={14}/> Enter numbers</button>
+            <button type="button" role="tab" aria-selected={customSource === "image"} className={customSource === "image" ? "active" : ""} onClick={() => setCustomSource("image")}><ScanLine size={14}/> Scan an image</button>
+          </div>
+
+          {customSource === "image" && <div className="ocr-upload-panel">
+            <label className="ocr-upload-button">
+              <ImagePlus size={18}/>
+              <span>{ocrBusy ? "Scanning image…" : "Choose Sudoku image"}</span>
+              <input type="file" accept="image/png,image/jpeg,image/webp" disabled={ocrBusy} onChange={(event) => { void handleSudokuImage(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }}/>
+            </label>
+            <p>PNG, JPEG or WebP · up to 10 MB. Use a clear, straight-on photo with the whole 9×9 board visible.</p>
+            {ocrImageName && <div className="ocr-file-row">
+              {ocrPreview && <img src={ocrPreview} alt="Uploaded Sudoku board" />}
+              <span>{ocrImageName}</span>
+              <button type="button" onClick={resetCustomPuzzle} aria-label="Clear scanned image"><Trash2 size={14}/></button>
+            </div>}
+            {ocrBusy && <div className="ocr-progress"><span/> Reading the Sudoku grid with OCR…</div>}
+            {ocrError && <p className="ocr-error"><AlertCircle size={14}/> {ocrError}</p>}
+            {ocrNotice && <p className="ocr-notice"><CheckCircle2 size={14}/> {ocrNotice}</p>}
+          </div>}
+
+          <div className="custom-editor-layout">
+            <div className="custom-board-wrap">
+              <div className="custom-board-heading"><span className="section-kicker">EDITABLE 9 × 9 GRID</span><b>{customClueCount}/81 clues</b></div>
+              <div className="custom-sudoku-board" role="group" aria-label="Custom Sudoku grid">
+                {customGrid.map((row, rowIndex) => row.map((value, colIndex) => {
+                  const cellKey = keyOf(rowIndex, colIndex);
+                  const conflict = customConflicts.has(cellKey);
+                  const confidence = ocrConfidence[rowIndex]?.[colIndex] ?? 0;
+                  const needsReview = confidence > 0 && confidence < 65;
+                  return <input
+                    key={cellKey}
+                    className={`custom-cell ${colIndex === 2 || colIndex === 5 ? "box-right" : ""} ${rowIndex === 2 || rowIndex === 5 ? "box-bottom" : ""} ${conflict ? "conflict" : ""} ${needsReview ? "low-confidence" : ""}`}
+                    aria-label={`Row ${rowIndex + 1}, column ${colIndex + 1}`}
+                    aria-invalid={conflict || needsReview}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={1}
+                    value={value || ""}
+                    onChange={(event) => updateCustomCell(rowIndex, colIndex, event.target.value)}
+                    title={conflict ? "This number conflicts with another clue in its row, column, or box." : needsReview ? `OCR confidence: ${Math.round(confidence)}%. Please verify this number.` : `Row ${rowIndex + 1}, column ${colIndex + 1}`}
+                  />;
+                }))}
+              </div>
+              <div className="custom-board-legend">
+                <span><i className="legend-dot given-dot"/> Entered clue</span>
+                <span><i className="legend-dot conflict-dot"/> Conflict</span>
+                <span><i className="ocr-review-dot"/> Review OCR</span>
+              </div>
+            </div>
+
+            <div className="custom-puzzle-tools">
+              <div className="custom-tool-heading"><span className="section-kicker">PUZZLE CHECK</span><b>{customClueCount} clues entered</b></div>
+              {customConflicts.size > 0
+                ? <div className="custom-validation invalid"><AlertCircle size={15}/><span>{customConflicts.size} conflicting cells. Resolve the highlighted numbers.</span></div>
+                : <div className="custom-validation neutral"><CheckCircle2 size={15}/><span>No duplicate numbers in any row, column, or 3×3 box.</span></div>}
+              {lowConfidenceCount > 0 && <div className="custom-validation warning"><AlertCircle size={15}/><span>{lowConfidenceCount} OCR digits have low confidence. Check the highlighted cells.</span></div>}
+              {customValidationMessage && <div className={`custom-validation ${customValidation}`}>{customValidation === "valid" ? <CheckCircle2 size={15}/> : <AlertCircle size={15}/>}<span>{customValidationMessage}</span></div>}
+
+              <div className="custom-tool-actions">
+                <button type="button" className="check-custom-button" onClick={checkCustomPuzzle}><Check size={14}/> Check unique solution</button>
+                <button type="button" className="clear-custom-button" onClick={resetCustomPuzzle}><Trash2 size={14}/> Clear grid</button>
+              </div>
+
+              <label className="custom-text-label">Detected puzzle text <span>0 = empty cell</span></label>
+              <textarea className="custom-puzzle-text" value={customPuzzleText} readOnly rows={9} spellCheck={false} aria-label="Puzzle text representation"/>
+              <button type="button" className="copy-puzzle-text" onClick={() => void copyCustomPuzzleText()}><Copy size={13}/> Copy puzzle text</button>
+            </div>
+          </div>
+
+          <div className="custom-share-fields">
+            <label>Puzzle title<input value={publishTitle} onChange={(event) => setPublishTitle(event.target.value)} minLength={3} maxLength={60} placeholder="e.g. A quiet Sunday" required/></label>
+            <label>Display name<input value={publishAuthor} onChange={(event) => setPublishAuthor(event.target.value)} minLength={2} maxLength={32} placeholder="Guest"/></label>
+            <label>Difficulty<select value={publishDifficulty} onChange={(event) => setPublishDifficulty(event.target.value as Difficulty)}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select></label>
+          </div>
+          <button className="new-game-button publish-button" type="submit" disabled={publishing || publishTitle.trim().length < 3 || customClueCount === 0 || customConflicts.size > 0}>{publishing ? "Publishing…" : <><Sparkles size={15}/> Check and share puzzle</>}</button>
+          <p className="publish-note">Only puzzles with exactly one valid solution can be shared. OCR results remain editable so you can correct recognition mistakes before publishing.</p>
         </form>
         <div className="library-panel">
           <div className="library-panel-heading"><div><span className="section-kicker">COMMUNITY PICKS</span><h3>Recently shared</h3></div><button className="refresh-button" onClick={() => { setCommunityLoading(true); setCommunityError(""); fetchCommunityPuzzles().then(setCommunityPuzzles).catch((error: unknown) => setCommunityError(error instanceof Error ? error.message : "Could not refresh puzzles.")).finally(() => setCommunityLoading(false)); }}><RotateCcw size={14}/> Refresh</button></div>
