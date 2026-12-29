@@ -411,7 +411,7 @@ export default function App() {
       setOcrConfidence(result.confidence);
       setOcrNeedsReview(result.needs_review);
       const clues = result.recognized_count ?? result.grid.flat().filter((value) => value > 0).length;
-      const method = result.detection_method === "grid-lines" ? "grid-line fallback" : "perspective detection";
+      const method = result.detection_method === "grid-lines" ? "grid-line fallback" : result.detection_method === "line-projection" ? "line projection fallback" : "perspective detection";
       setOcrNotice(`Detected ${clues} clue numbers with ${method}. Review the editable grid before sharing.`);
     } catch (error) {
       setOcrError(error instanceof Error ? error.message : "Could not scan this image.");
