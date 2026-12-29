@@ -19,6 +19,18 @@ function shuffled<T>(items: T[]): T[] {
   return copy;
 }
 
+function createSolvedGrid(): Grid {
+  const bands = shuffled([0, 1, 2]);
+  const stacks = shuffled([0, 1, 2]);
+  const rows = bands.flatMap((band) => shuffled([0, 1, 2]).map((offset) => band * 3 + offset));
+  const cols = stacks.flatMap((stack) => shuffled([0, 1, 2]).map((offset) => stack * 3 + offset));
+  const digits = shuffled([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+  return rows.map((row) =>
+    cols.map((col) => digits[(row * 3 + Math.floor(row / 3) + col) % 9]!)
+  );
+}
+
 function isSafe(grid: Grid, row: number, col: number, value: number): boolean {
   for (let i = 0; i < 9; i++) {
     if (grid[row]?.[i] === value || grid[i]?.[col] === value) return false;
@@ -33,28 +45,13 @@ function isSafe(grid: Grid, row: number, col: number, value: number): boolean {
   return true;
 }
 
-function fillGrid(grid: Grid): boolean {
-  for (let row = 0; row < 9; row++) {
-    for (let col = 0; col < 9; col++) {
-      if (grid[row]?.[col] !== 0) continue;
-      for (const value of shuffled([1, 2, 3, 4, 5, 6, 7, 8, 9])) {
-        if (!isSafe(grid, row, col, value)) continue;
-        grid[row]![col] = value;
-        if (fillGrid(grid)) return true;
-        grid[row]![col] = 0;
-      }
-      return false;
-    }
-  }
-  return true;
-}
-
 export function countSolutions(input: Grid, limit = 2): number {
   const grid = cloneGrid(input);
   let count = 0;
 
   function solve(): void {
     if (count >= limit) return;
+
     let bestRow = -1;
     let bestCol = -1;
     let bestCandidates: number[] | null = null;
@@ -65,6 +62,7 @@ export function countSolutions(input: Grid, limit = 2): number {
         const candidates = [1, 2, 3, 4, 5, 6, 7, 8, 9]
           .filter((value) => isSafe(grid, row, col, value));
         if (candidates.length === 0) return;
+
         if (bestCandidates === null || candidates.length < bestCandidates.length) {
           bestRow = row;
           bestCol = col;
@@ -93,8 +91,7 @@ export function countSolutions(input: Grid, limit = 2): number {
 }
 
 export function generatePuzzle(difficulty: Difficulty = "easy"): GeneratedPuzzle {
-  const solution = createEmptyGrid();
-  fillGrid(solution);
+  const solution = createSolvedGrid();
   const puzzle = cloneGrid(solution);
   const targetClues: Record<Difficulty, number> = {
     easy: 38,
@@ -106,10 +103,12 @@ export function generatePuzzle(difficulty: Difficulty = "easy"): GeneratedPuzzle
   let clues = 81;
   for (const index of shuffled(Array.from({ length: 81 }, (_, i) => i))) {
     if (clues <= targetClues[difficulty]) break;
+
     const row = Math.floor(index / 9);
     const col = index % 9;
     const original = puzzle[row]![col]!;
     puzzle[row]![col] = 0;
+
     if (countSolutions(puzzle, 2) === 1) clues--;
     else puzzle[row]![col] = original;
   }
