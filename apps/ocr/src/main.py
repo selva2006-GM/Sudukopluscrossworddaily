@@ -348,16 +348,18 @@ def extract_grid(image):
 
 def read_digit(cell):
     height, width = cell.shape
-    margin_y = int(height * 0.18)
-    margin_x = int(width * 0.18)
 
+    # Keep more of the glyph: the previous 18% crop removed strokes from
+    # digits in this compact, shaded Sudoku image.
+    margin_y = int(height * 0.10)
+    margin_x = int(width * 0.10)
     cell = cell[
         margin_y:height - margin_y,
         margin_x:width - margin_x
     ]
 
     enlarged = cv2.resize(
-        cell, None, fx=3, fy=3,
+        cell, None, fx=4, fy=4,
         interpolation=cv2.INTER_CUBIC
     )
     enlarged = cv2.GaussianBlur(enlarged, (3, 3), 0)
@@ -370,14 +372,23 @@ def read_digit(cell):
     if cv2.countNonZero(binary) < 35:
         return 0, 0
 
+    # Tesseract's raw-line mode works better for an isolated Sudoku glyph.
+    # Add a white quiet zone so the OCR engine does not treat the crop edge
+    # as part of the character.
+    ocr_image = 255 - binary
+    ocr_image = cv2.copyMakeBorder(
+        ocr_image, 16, 16, 16, 16,
+        cv2.BORDER_CONSTANT, value=255
+    )
+
     data = pytesseract.image_to_data(
-        255 - binary,
-        config="--oem 3 --psm 10 -c tessedit_char_whitelist=123456789",
+        ocr_image,
+        config="--oem 3 --psm 13 -c tessedit_char_whitelist=123456789",
         output_type=pytesseract.Output.DICT
     )
 
     best_digit = 0
-    best_confidence = 0
+    best_confidence = -1
 
     for digit, confidence in zip(data["text"], data["conf"]):
         try:
@@ -386,12 +397,13 @@ def read_digit(cell):
             continue
 
         digit = digit.strip()
-        # Accept exactly one Sudoku digit; substring checks would also accept "12", "89", etc.
+        # Accept one digit only. A zero-confidence read remains visible for
+        # manual review rather than silently becoming an empty cell.
         if len(digit) == 1 and digit in "123456789" and confidence > best_confidence:
             best_digit = int(digit)
             best_confidence = confidence
 
-    return best_digit, round(best_confidence, 2)
+    return best_digit, round(max(best_confidence, 0), 2)
 
 
 def recognize_sudoku(image):
@@ -436,7 +448,7 @@ async def handle_request_validation(request: Request, exc: RequestValidationErro
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.1", "detectors": ["perspective", "grid-lines", "line-projection"]}
+    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.2", "detectors": ["perspective", "grid-lines", "line-projection"]}
 
 
 @app.post("/ocr")
