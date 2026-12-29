@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X } from "lucide-react";
+import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users } from "lucide-react";
 import { cloneGrid, generatePuzzle, getConflicts, isComplete, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
 
 type Notes = Record<string, number[]>;
@@ -18,7 +18,7 @@ type CommunityPuzzle = {
 const API_BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
 
 function getDailyDateKey(date = new Date()): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return date.toISOString().slice(0, 10);
 }
 
 async function fetchCommunityPuzzles(signal?: AbortSignal): Promise<CommunityPuzzle[]> {
@@ -75,6 +75,10 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (activeView === "community" || (activeView === "daily" && !dailyStarted)) return;
+      if (confirmation) { if (event.key === "Escape") setConfirmation(null); return; }
       if (event.key >= "1" && event.key <= "9") { event.preventDefault(); enterNumber(Number(event.key)); }
       else if (event.key === "Backspace" || event.key === "Delete" || event.key === "0") { event.preventDefault(); erase(); }
       else if (event.key.toLowerCase() === "n") setNoteMode((v) => !v);
@@ -266,7 +270,7 @@ export default function App() {
       <div>
         <div className="eyebrow"><Sparkles size={13}/> {activeView === "daily" ? "ONE SHARED GRID, EVERY DAY" : activeView === "community" ? "MADE BY PLAYERS, SHARED WITH EVERYONE" : "A QUIETER KIND OF COMPETITION"}</div>
         <h1>{activeView === "daily" ? <>One puzzle,<br/><em>every day.</em></> : activeView === "community" ? <>Find your next<br/><em>favourite grid.</em></> : <>Make room for<br/><em>one more</em> thought.</>}</h1>
-        <p>{activeView === "daily" ? "A fresh challenge, refreshed at midnight." : activeView === "community" ? "Discover puzzles made by the Sudoku Studio community." : "Find your rhythm, one square at a time."}</p>
+        <p>{activeView === "daily" ? "A fresh challenge, refreshed at midnight UTC." : activeView === "community" ? "Discover puzzles made by the Sudoku Studio community." : "Find your rhythm, one square at a time."}</p>
       </div>
       <div className="hero-stamp"><span>THE DAILY<br/>RITUAL</span><div className="stamp-grid">{Array.from({length:9},(_,i)=><i key={i} className={i===4||i===0||i===8?"filled":""}/>)}</div></div>
     </section>
@@ -350,7 +354,7 @@ export default function App() {
       </div>
     </section>}
 
-    {((activeView === "play") || (activeView === "daily" && dailyStarted)) && <section className="bottom-strip"><div className="quote"><span className="quote-mark">“</span><span>{message}</span></div><div className="stats"><div><Flame size={16}/><span><b>{mistakes}</b><small>mistakes</small></span></div><div><Trophy size={16}/><span><b>{history.length}</b><small>moves undone</small></span></div><div><Check size={16}/><span><b>{complete?"Complete":"In progress"}</b><small>your status</small></span></div></div></section>
+    {((activeView === "play") || (activeView === "daily" && dailyStarted)) && <section className="bottom-strip"><div className="quote"><span className="quote-mark">“</span><span>{message}</span></div><div className="stats"><div><Flame size={16}/><span><b>{mistakes}</b><small>mistakes</small></span></div><div><Trophy size={16}/><span><b>{history.length}</b><small>moves undone</small></span></div><div><Check size={16}/><span><b>{complete?"Complete":"In progress"}</b><small>your status</small></span></div></div></section>}
     {confirmation && <div className="confirm-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmation(null); }}><section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><div className="confirm-icon">{confirmation.kind === "restart" ? <RotateCcw size={19}/> : <Sparkles size={19}/>}</div><span className="section-kicker">ONE MOMENT</span><h3 id="confirm-title">{confirmation.kind === "restart" ? "Restart this puzzle?" : "Start a new puzzle?"}</h3><p>{confirmation.kind === "restart" ? "Your entries, notes and timer will be cleared. The original puzzle will stay the same." : `Your current progress will be replaced by a fresh ${confirmation.level} puzzle.`}</p><div className="confirm-actions"><button className="confirm-cancel" onClick={() => setConfirmation(null)}>Cancel</button><button className="confirm-accept" onClick={() => { if (confirmation.kind === "restart") resetGame(); else newGame(confirmation.level); setConfirmation(null); }}>Confirm</button></div></section></div>}
     {showSettings && <div className="settings-popover"><div><b>Game preferences</b><button onClick={() => setShowSettings(false)} aria-label="Close settings"><X size={15}/></button></div><label><input type="checkbox" checked={showMistakes} onChange={(e)=>setShowMistakes(e.target.checked)}/> Highlight conflicts</label><p>More settings and custom themes will arrive in the customization phase.</p></div>}
     {complete && activeView !== "community" && <div className="completion-toast"><span className="completion-icon"><Trophy size={20}/></span><div><b>Puzzle complete!</b><span>You finished in {formatTime(seconds)}.</span></div><button onClick={() => setConfirmation({ kind: "new", level: difficulty })}>Play again</button></div>}
