@@ -466,3 +466,51 @@ button:focus-visible, select:focus-visible, a:focus-visible {
   .music-toggle span { display: none; }
   .music-volume { display: none; }
 }
+
+
+/* Desktop pages may scroll when the full game workspace exceeds the viewport. */
+@media (min-width: 900px) {
+  html,
+  body,
+  #root {
+    height: auto;
+    min-height: 100%;
+  }
+
+  body {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  .app-shell {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .topbar {
+    flex: 0 0 auto;
+  }
+
+  .hero {
+    flex: 0 0 auto;
+  }
+
+  .game-layout {
+    flex: 0 0 auto;
+    min-height: auto;
+    overflow: visible;
+    align-items: start;
+    padding-bottom: 8px;
+  }
+
+  .bottom-strip {
+    flex: 0 0 auto;
+  }
+
+  footer {
+    flex: 0 0 auto;
+  }
+}
