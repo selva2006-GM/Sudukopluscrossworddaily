@@ -1,18 +1,46 @@
 # SUDOKU STUDIO
 
-A community-driven Sudoku platform. This starter contains the Phase 1 Sudoku engine, a warm React interface, and an Express API shell.
+A community-driven Sudoku platform with a date-seeded Daily Challenge and a public puzzle library.
 
 ## Requirements
 - Node.js 20+
 - npm 10+
+- A Neon PostgreSQL database to enable Community publishing and storage
 
 ## Run locally
-```bash
-npm install
-npm run dev
-```
+1. Install dependencies from the repository root:
+   ```bash
+   npm install
+   ```
+2. Configure the API:
+   ```bash
+   cp apps/api/.env.example apps/api/.env
+   ```
+   Edit `apps/api/.env` and set `DATABASE_URL` to the pooled connection string from your Neon project.
+3. Start the web app and API:
+   ```bash
+   npm run dev
+   ```
+
 - Web app: http://localhost:5173
+- API: http://localhost:4000
 - API health check: http://localhost:4000/api/health
+
+The API creates the `community_puzzles` table automatically the first time it connects. You do not need to run a manual SQL migration.
+
+## Environment variables
+API variables belong in `apps/api/.env`:
+- `DATABASE_URL`: Neon pooled PostgreSQL connection string. Keep this secret; never add it to the frontend or commit it.
+- `PORT`: API port (defaults to 4000).
+- `CLIENT_ORIGIN`: allowed web origin (defaults to http://localhost:5173).
+
+For deployment, configure `DATABASE_URL` and `CLIENT_ORIGIN` in the API host's environment settings. Set `VITE_API_URL` to the deployed API origin in the web build environment.
+
+## Phase 2 features
+- Daily Challenge: all players receive the same medium puzzle for the same local calendar date.
+- Community library: publish uniquely-solvable generated puzzles, browse public submissions, play a shared grid, and count launches.
+- The API validates the solution and verifies that each published puzzle has exactly one solution before saving it.
+- Community publishing is currently public and does not require accounts. Authentication, moderation, and owner controls should be added before opening it to a wider audience.
 
 ## Useful commands
 ```bash
@@ -25,21 +53,10 @@ npm run build
 sudoku-studio/
 ├── apps/
 │   ├── web/                 # React + Vite + TypeScript
-│   └── api/                 # Express + TypeScript
+│   └── api/                 # Express + TypeScript + Neon PostgreSQL
 ├── packages/
 │   └── sudoku/              # Framework-independent Sudoku engine
-├── .env.example
-└── package.json
+└── README.md
 ```
 
-## Phase 1 notes
-- The board supports keyboard and on-screen number entry, notes, undo/redo, pause, timer, conflict highlighting, and puzzle reset.
-- The engine validates completed grids and counts solutions (up to a supplied limit) to check uniqueness.
-- The generator creates a complete valid solution and removes clues while preserving a unique solution. Difficulty is currently an approximate clue-count target; a later phase can add technique-based difficulty rating.
-- The API is a starter shell. Neon connection, accounts, publishing, and leaderboards are intentionally deferred.
-
-## Next steps
-1. Add automated tests for the engine.
-2. Add Neon schema and migrations.
-3. Add authentication and public puzzle publishing.
-4. Add OCR ingestion with OpenCV + Tesseract.
+OCR ingestion with OpenCV + Tesseract remains a later phase.
