@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X } from "lucide-react";
-import { cloneGrid, createEmptyGrid, generatePuzzle, getConflicts, isComplete, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
+import { cloneGrid, generatePuzzle, getConflicts, isComplete, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
 
 type Notes = Record<string, number[]>;
 type Snapshot = { grid: Grid; notes: Notes };
@@ -22,7 +22,7 @@ export default function App() {
   const [mistakes, setMistakes] = useState(0);
   const [showMistakes, setShowMistakes] = useState(true);
   const [message, setMessage] = useState("A little focus goes a long way.");
-  const [showSettings, setShowSettings] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);\n  const [confirmation, setConfirmation] = useState<null | { kind: "restart" } | { kind: "new"; level: Difficulty }>(null);
 
   const conflicts = useMemo(() => getConflicts(grid), [grid]);
   const complete = useMemo(() => isComplete(grid), [grid]);
@@ -143,7 +143,7 @@ export default function App() {
 
     <section className="game-layout" id="play">
       <div className="board-column">
-        <div className="board-heading"><div><span className="section-kicker">YOUR PUZZLE</span><h2>A fresh start</h2></div><div className="difficulty-wrap"><span className={`difficulty-dot ${difficulty}`}/><select aria-label="Difficulty" value={difficulty} onChange={(e) => newGame(e.target.value as Difficulty)}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select><ChevronDown size={14}/></div></div>
+        <div className="board-heading"><div><span className="section-kicker">YOUR PUZZLE</span><h2>A fresh start</h2></div><div className="difficulty-wrap"><span className={`difficulty-dot ${difficulty}`}/><select aria-label="Difficulty" value={difficulty} onChange={(e) => setConfirmation({ kind: "new", level: e.target.value as Difficulty })}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select><ChevronDown size={14}/></div></div>
         <div className={`sudoku-board ${paused ? "is-paused" : ""}`} role="grid" aria-label="Sudoku board">
           {grid.map((row,r) => row.map((value,c) => {
             const isSelected = selected?.[0] === r && selected?.[1] === c;
@@ -163,11 +163,12 @@ export default function App() {
         <div className="timer-card"><div className="timer-top"><span className="section-kicker">TIME ELAPSED</span><span className="live-indicator"><i/> IN SESSION</span></div><div className="timer-value">{formatTime(seconds)}<span>min</span></div><div className="timer-bottom"><span>Keep a steady pace.</span><button className="text-button" onClick={() => setPaused((v) => !v)}>{paused?<Play size={14}/>:<Pause size={14}/>} {paused?"Resume":"Pause"}</button></div></div>
         <div className="progress-card"><div className="progress-heading"><span className="section-kicker">PUZZLE PROGRESS</span><b>{progress}%</b></div><div className="progress-track"><span style={{width:`${progress}%`}}/></div><div className="progress-meta"><span>{filled} of 81 filled</span><span>{81-filled} remaining</span></div></div>
         <div className="number-card"><div className="number-heading"><div><span className="section-kicker">YOUR NEXT MOVE</span><h3>Choose a number</h3></div><button className={`note-toggle ${noteMode?"active":""}`} onClick={() => setNoteMode((v) => !v)}><Pencil size={14}/> Notes</button></div><div className="number-pad">{Array.from({length:9},(_,i)=>i+1).map((n)=>{const count=grid.flat().filter(v=>v===n).length;return <button key={n} disabled={paused||complete} className={selectedValue===n?"chosen":""} onClick={()=>enterNumber(n)}><b>{n}</b><small>{9-count} left</small></button>;})}</div><div className="tool-row"><button onClick={erase} disabled={paused}><Eraser size={15}/> Erase</button><button onClick={undo} disabled={!history.length}><Undo2 size={15}/> Undo</button><button onClick={redo} disabled={!future.length}><Redo2 size={15}/> Redo</button></div></div>
-        <div className="actions-card"><button className="hint-button" onClick={hint} disabled={paused||complete}><Lightbulb size={16}/> Get a hint <span>1 cell</span></button><button className="reset-button" onClick={resetGame}><RotateCcw size={15}/> Restart puzzle</button><button className="new-game-button" onClick={() => newGame()}><Sparkles size={15}/> New puzzle</button></div>
+        <div className="actions-card"><button className="hint-button" onClick={hint} disabled={paused||complete}><Lightbulb size={16}/> Get a hint <span>1 cell</span></button><button className="reset-button" onClick={() => setConfirmation({ kind: "restart" })}><RotateCcw size={15}/> Restart puzzle</button><button className="new-game-button" onClick={() => setConfirmation({ kind: "new", level: difficulty })}><Sparkles size={15}/> New puzzle</button></div>
       </aside>
     </section>
 
     <section className="bottom-strip"><div className="quote"><span className="quote-mark">“</span><span>{message}</span></div><div className="stats"><div><Flame size={16}/><span><b>{mistakes}</b><small>mistakes</small></span></div><div><Trophy size={16}/><span><b>{history.length}</b><small>moves undone</small></span></div><div><Check size={16}/><span><b>{complete?"Complete":"In progress"}</b><small>your status</small></span></div></div></section>
+    {confirmation && <div className="confirm-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmation(null); }}><section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><div className="confirm-icon">{confirmation.kind === "restart" ? <RotateCcw size={19}/> : <Sparkles size={19}/>}</div><span className="section-kicker">ONE MOMENT</span><h3 id="confirm-title">{confirmation.kind === "restart" ? "Restart this puzzle?" : "Start a new puzzle?"}</h3><p>{confirmation.kind === "restart" ? "Your entries, notes and timer will be cleared. The original puzzle will stay the same." : `Your current progress will be replaced by a fresh ${confirmation.level} puzzle.`}</p><div className="confirm-actions"><button className="confirm-cancel" onClick={() => setConfirmation(null)}>Cancel</button><button className="confirm-accept" onClick={() => { if (confirmation.kind === "restart") resetGame(); else newGame(confirmation.level); setConfirmation(null); }}>Confirm</button></div></section></div>}
     {showSettings && <div className="settings-popover"><div><b>Game preferences</b><button onClick={() => setShowSettings(false)} aria-label="Close settings"><X size={15}/></button></div><label><input type="checkbox" checked={showMistakes} onChange={(e)=>setShowMistakes(e.target.checked)}/> Highlight conflicts</label><p>More settings and custom themes will arrive in the customization phase.</p></div>}
     {complete && <div className="completion-toast"><span className="completion-icon"><Trophy size={20}/></span><div><b>Puzzle complete!</b><span>You finished in {formatTime(seconds)}.</span></div><button onClick={() => newGame()}>Play again</button></div>}
     <footer><span>© 2026 SUDOKU STUDIO</span><span>Made for the love of a good puzzle.</span><span>PHASE 01 · THE FOUNDATIONS</span></footer>
