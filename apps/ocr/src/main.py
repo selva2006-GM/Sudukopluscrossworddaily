@@ -386,7 +386,8 @@ def read_digit(cell):
             continue
 
         digit = digit.strip()
-        if digit in "123456789" and confidence > best_confidence:
+        # Accept exactly one Sudoku digit; substring checks would also accept "12", "89", etc.
+        if len(digit) == 1 and digit in "123456789" and confidence > best_confidence:
             best_digit = int(digit)
             best_confidence = confidence
 
