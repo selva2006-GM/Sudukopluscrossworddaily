@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX } from "lucide-react";
 import { cloneGrid, generatePuzzle, getConflicts, isComplete, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
 
 type Notes = Record<string, number[]>;
@@ -15,6 +15,67 @@ type CommunityPuzzle = {
   plays: number;
   created_at: string;
 };
+type AmbientMusicEngine = {
+  context: AudioContext;
+  master: GainNode;
+  timer: number;
+};
+
+function createAmbientMusicEngine(): AmbientMusicEngine {
+  const context = new AudioContext();
+  const master = context.createGain();
+  master.gain.value = 0;
+  master.connect(context.destination);
+
+  const filter = context.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.value = 1450;
+  filter.Q.value = 0.45;
+  filter.connect(master);
+
+  // Original, softly synthesized ambient progression (no external music or tracks).
+  const progression = [
+    [60, 64, 67, 71], // C major 7
+    [57, 60, 64, 67], // A minor 7
+    [53, 57, 60, 64], // F major 7
+    [55, 59, 62, 69], // G 6
+  ];
+  let beat = 0;
+
+  const playTone = (midi: number, startAt: number, duration: number, level: number) => {
+    const oscillator = context.createOscillator();
+    const envelope = context.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(440 * Math.pow(2, (midi - 69) / 12), startAt);
+    envelope.gain.setValueAtTime(0.0001, startAt);
+    envelope.gain.exponentialRampToValueAtTime(level, startAt + 0.16);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+    oscillator.connect(envelope);
+    envelope.connect(filter);
+    oscillator.start(startAt);
+    oscillator.stop(startAt + duration + 0.08);
+  };
+
+  const tick = () => {
+    const chord = progression[Math.floor(beat / 4) % progression.length]!;
+    const slot = beat % 4;
+    const startAt = context.currentTime + 0.04;
+
+    if (slot === 0) {
+      chord.forEach((note, index) => playTone(note + 12, startAt, 2.8, index === 0 ? 0.052 : 0.032));
+      playTone(chord[0]! - 12, startAt, 2.2, 0.06);
+    }
+
+    const melody = [chord[2]! + 12, chord[1]! + 12, chord[3]! + 12, chord[2]! + 12];
+    playTone(melody[slot]!, startAt, 1.0, 0.075);
+    beat++;
+  };
+
+  tick();
+  const timer = window.setInterval(tick, 760);
+  return { context, master, timer };
+}
+
 const API_BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
 
 function getDailyDateKey(date = new Date()): string {
@@ -64,6 +125,9 @@ export default function App() {
   const [communitySearch, setCommunitySearch] = useState("");
   const [communityDifficultyFilter, setCommunityDifficultyFilter] = useState<"all" | Difficulty>("all");
   const [communitySort, setCommunitySort] = useState<"recent" | "popular">("recent");
+  const [musicOn, setMusicOn] = useState(false);
+  const [musicVolume, setMusicVolume] = useState(0.32);
+  const musicRef = useRef<AmbientMusicEngine | null>(null);
 
   const conflicts = useMemo(() => getConflicts(grid), [grid]);
   const complete = useMemo(() => isComplete(grid), [grid]);
@@ -75,6 +139,22 @@ export default function App() {
     const timer = window.setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => window.clearInterval(timer);
   }, [paused, complete, activeView, dailyStarted]);
+
+  useEffect(() => {
+    const engine = musicRef.current;
+    if (engine) {
+      engine.master.gain.setTargetAtTime(musicOn ? musicVolume : 0, engine.context.currentTime, 0.28);
+    }
+  }, [musicOn, musicVolume]);
+
+  useEffect(() => () => {
+    const engine = musicRef.current;
+    if (engine) {
+      window.clearInterval(engine.timer);
+      void engine.context.close();
+      musicRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -115,6 +195,21 @@ export default function App() {
       });
     return () => controller.abort();
   }, [activeView]);
+
+  function toggleMusic() {
+    if (musicOn) {
+      setMusicOn(false);
+      return;
+    }
+    try {
+      if (!musicRef.current) musicRef.current = createAmbientMusicEngine();
+      void musicRef.current.context.resume();
+      setMusicOn(true);
+      setMessage("A calm little soundtrack for the next few squares.");
+    } catch {
+      setMessage("Audio is not available in this browser session.");
+    }
+  }
 
   function remember() {
     setHistory((items) => [...items.slice(-99), { grid: cloneGrid(grid), notes: { ...notes } }]);
@@ -278,7 +373,14 @@ export default function App() {
         <button className={activeView === "daily" ? "active" : ""} aria-current={activeView === "daily" ? "page" : undefined} onClick={() => setActiveView("daily")}>Daily</button>
         <button className={activeView === "community" ? "active" : ""} aria-current={activeView === "community" ? "page" : undefined} onClick={() => setActiveView("community")}>Community</button>
       </nav>
-      <div className="top-actions"><button className="icon-button settings-button" onClick={() => setShowSettings((v) => !v)} aria-label="Settings"><Settings2 size={18}/></button><button className="profile-chip" onClick={() => setMessage("Profiles arrive in Phase 2.")}><span className="avatar">S</span><span>Guest</span><ChevronDown size={14}/></button></div>
+      <div className="top-actions">
+        <button className={`music-toggle ${musicOn ? "is-playing" : ""}`} onClick={toggleMusic} aria-pressed={musicOn} aria-label={musicOn ? "Pause ambient music" : "Play ambient music"} title="Toggle original ambient music">
+          {musicOn ? <Volume2 size={16}/> : <VolumeX size={16}/>}<span>Music</span><i/>
+        </button>
+        {musicOn && <label className="music-volume" title="Music volume"><Volume2 size={13}/><input aria-label="Music volume" type="range" min="0" max="1" step="0.01" value={musicVolume} onChange={(event) => setMusicVolume(Number(event.target.value))}/></label>}
+        <button className="icon-button settings-button" onClick={() => setShowSettings((v) => !v)} aria-label="Settings"><Settings2 size={18}/></button>
+        <button className="profile-chip" onClick={() => setMessage("Profiles arrive in Phase 2.")}><span className="avatar">S</span><span>Guest</span><ChevronDown size={14}/></button>
+      </div>
     </header>
 
     <section className="hero">
