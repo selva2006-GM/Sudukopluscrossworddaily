@@ -37,7 +37,7 @@ API variables belong in `apps/api/.env`:
 For deployment, configure `DATABASE_URL` and `CLIENT_ORIGIN` in the API host's environment settings. Set `VITE_API_URL` to the deployed API origin in the web build environment.
 
 ## Phase 2 features
-- Daily Challenge: all players receive the same medium puzzle for the same local calendar date.
+- Daily Challenge: all players receive the same medium puzzle for the same UTC calendar date.
 - Community library: publish uniquely-solvable generated puzzles, browse public submissions, play a shared grid, and count launches.
 - The API validates the solution and verifies that each published puzzle has exactly one solution before saving it.
 - Community publishing is currently public and does not require accounts. Authentication, moderation, and owner controls should be added before opening it to a wider audience.
