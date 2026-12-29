@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX } from "lucide-react";
-import { cloneGrid, generatePuzzle, getConflicts, isComplete, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
+import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2 } from "lucide-react";
+import { cloneGrid, createEmptyGrid, countSolutions, generatePuzzle, getConflicts, isComplete, solveGrid, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
+import { scanSudoku } from "./services/ocr";
 
 type Notes = Record<string, number[]>;
 type Snapshot = { grid: Grid; notes: Notes };
@@ -125,6 +126,17 @@ export default function App() {
   const [communitySearch, setCommunitySearch] = useState("");
   const [communityDifficultyFilter, setCommunityDifficultyFilter] = useState<"all" | Difficulty>("all");
   const [communitySort, setCommunitySort] = useState<"recent" | "popular">("recent");
+  const [customGrid, setCustomGrid] = useState<Grid>(() => createEmptyGrid());
+  const [customSource, setCustomSource] = useState<"manual" | "image">("manual");
+  const [customValidation, setCustomValidation] = useState<"idle" | "valid" | "invalid">("idle");
+  const [customValidationMessage, setCustomValidationMessage] = useState("");
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrError, setOcrError] = useState("");
+  const [ocrNotice, setOcrNotice] = useState("");
+  const [ocrImageName, setOcrImageName] = useState("");
+  const [ocrPreview, setOcrPreview] = useState<string | null>(null);
+  const [ocrConfidence, setOcrConfidence] = useState<number[][]>([]);
+  const [ocrNeedsReview, setOcrNeedsReview] = useState(false);
   const [musicOn, setMusicOn] = useState(false);
   const [musicVolume, setMusicVolume] = useState(0.32);
   const musicRef = useRef<AmbientMusicEngine | null>(null);
@@ -133,6 +145,16 @@ export default function App() {
   const complete = useMemo(() => isComplete(grid), [grid]);
   const fixed = useMemo(() => puzzle.map((row) => row.map((v) => v !== 0)), [puzzle]);
   const selectedValue = selected ? grid[selected[0]]?.[selected[1]] ?? 0 : 0;
+  const customConflicts = useMemo(() => getConflicts(customGrid), [customGrid]);
+  const customClueCount = useMemo(() => customGrid.flat().filter((value) => value !== 0).length, [customGrid]);
+  const customPuzzleText = useMemo(
+    () => customGrid.map((row) => row.map((value) => value || ".").join("")).join("\n"),
+    [customGrid]
+  );
+  const lowConfidenceCount = useMemo(
+    () => ocrConfidence.flat().filter((score) => score > 0 && score < 65).length,
+    [ocrConfidence]
+  );
 
   useEffect(() => {
     if (paused || complete || activeView === "community" || (activeView === "daily" && !dailyStarted)) return;
@@ -307,14 +329,120 @@ export default function App() {
     void fetch(`${API_BASE_URL}/api/community/puzzles/${item.id}/play`, { method: "POST" }).catch(() => undefined);
   }
 
+
+  function updateCustomCell(row: number, col: number, rawValue: string) {
+    const cleaned = rawValue.replace(/[^1-9]/g, "").slice(-1);
+    const value = cleaned ? Number(cleaned) : 0;
+    setCustomGrid((current) => current.map((line, rowIndex) =>
+      rowIndex === row ? line.map((cell, colIndex) => colIndex === col ? value : cell) : line
+    ));
+    setCustomValidation("idle");
+    setCustomValidationMessage("");
+  }
+
+  function inspectCustomPuzzle(): { solution: Grid | null; error: string } {
+    if (customClueCount === 0) return { solution: null, error: "Enter or scan some clue numbers first." };
+    if (customConflicts.size > 0) {
+      return { solution: null, error: `Fix the ${customConflicts.size} highlighted conflicting cells before checking this puzzle.` };
+    }
+    const solutions = countSolutions(customGrid, 2);
+    if (solutions === 0) return { solution: null, error: "This grid has no valid Sudoku solution. Check the entered clues." };
+    if (solutions > 1) return { solution: null, error: "This grid has more than one solution. Add more clues to make it unique." };
+    const solved = solveGrid(customGrid);
+    if (!solved) return { solution: null, error: "The puzzle could not be solved. Review the clue numbers and try again." };
+    return { solution: solved, error: "" };
+  }
+
+  function checkCustomPuzzle() {
+    const result = inspectCustomPuzzle();
+    if (!result.solution) {
+      setCustomValidation("invalid");
+      setCustomValidationMessage(result.error);
+      return;
+    }
+    setCustomValidation("valid");
+    setCustomValidationMessage("Valid puzzle — exactly one solution found. It is ready to share.");
+  }
+
+  function resetCustomPuzzle() {
+    setCustomGrid(createEmptyGrid());
+    setOcrConfidence([]);
+    setOcrNeedsReview(false);
+    setOcrImageName("");
+    setOcrPreview(null);
+    setOcrError("");
+    setOcrNotice("");
+    setCustomValidation("idle");
+    setCustomValidationMessage("");
+  }
+
+  async function handleSudokuImage(file?: File) {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setOcrError("Choose a PNG, JPEG, or WebP image.");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setOcrError("The image must be smaller than 10 MB.");
+      return;
+    }
+
+    setCustomSource("image");
+    setOcrError("");
+    setOcrNotice("");
+    setOcrBusy(true);
+    setOcrImageName(file.name);
+    setCustomValidation("idle");
+    setCustomValidationMessage("");
+
+    const reader = new FileReader();
+    reader.onload = () => setOcrPreview(typeof reader.result === "string" ? reader.result : null);
+    reader.readAsDataURL(file);
+
+    try {
+      const result = await scanSudoku(file);
+      const isValidGrid = result.grid.every((row) =>
+        row.length === 9 && row.every((value) => Number.isInteger(value) && value >= 0 && value <= 9)
+      );
+      if (!isValidGrid) throw new Error("The scanner returned invalid cell values. Try another image.");
+      setCustomGrid(cloneGrid(result.grid));
+      setOcrConfidence(result.confidence);
+      setOcrNeedsReview(result.needs_review);
+      const clues = result.grid.flat().filter((value) => value > 0).length;
+      setOcrNotice(`Detected ${clues} clue numbers. Review the editable grid before sharing.`);
+    } catch (error) {
+      setOcrError(error instanceof Error ? error.message : "Could not scan this image.");
+    } finally {
+      setOcrBusy(false);
+    }
+  }
+
+  async function copyCustomPuzzleText() {
+    try {
+      await navigator.clipboard.writeText(customPuzzleText);
+      setMessage("Puzzle text copied to the clipboard.");
+    } catch {
+      setMessage("Clipboard is unavailable. Select the puzzle text and copy it manually.");
+    }
+  }
+
   async function publishPuzzle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (publishTitle.trim().length < 3 || publishing) return;
+
+    const checked = inspectCustomPuzzle();
+    if (!checked.solution) {
+      setCustomValidation("invalid");
+      setCustomValidationMessage(checked.error);
+      return;
+    }
+
+    setCustomValidation("valid");
+    setCustomValidationMessage("Puzzle checked. Publishing to the Community library…");
     setPublishing(true);
     setCommunityError("");
     setCommunityNotice("");
     try {
-      const generated = generatePuzzle(publishDifficulty);
       const response = await fetch(`${API_BASE_URL}/api/community/puzzles`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -322,14 +450,15 @@ export default function App() {
           title: publishTitle.trim(),
           author: publishAuthor.trim() || "Guest",
           difficulty: publishDifficulty,
-          puzzle: generated.puzzle,
-          solution: generated.solution,
+          puzzle: customGrid,
+          solution: checked.solution,
         }),
       });
       const payload = await response.json() as { puzzle?: CommunityPuzzle; error?: string };
       if (!response.ok) throw new Error(payload.error || "Could not publish this puzzle.");
       setCommunityNotice(`“${payload.puzzle?.title ?? publishTitle}” is now in the community library.`);
       setPublishTitle("");
+      resetCustomPuzzle();
       const items = await fetchCommunityPuzzles();
       setCommunityPuzzles(items);
     } catch (error) {
