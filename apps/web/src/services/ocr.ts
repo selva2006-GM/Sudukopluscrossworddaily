@@ -4,7 +4,7 @@ export interface OCRResult {
   confidence: number[][];
   needs_review: boolean;
   recognized_count?: number;
-  detection_method?: "perspective" | "grid-lines";
+  detection_method?: "perspective" | "grid-lines" | "line-projection";
 }
 
 const OCR_BASE_URL = (import.meta.env.VITE_OCR_API_URL || "http://localhost:8000").replace(/\/$/, "");
