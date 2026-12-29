@@ -1,12 +1,21 @@
 import dotenv from "dotenv";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import dns from "node:dns";
+import net from "node:net";
 import cors from "cors";
 import express from "express";
 import { Pool } from "pg";
 import { z } from "zod";
 
 dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env") });
+
+// Prefer IPv4 in environments without a working IPv6 route.
+// Disable Node's automatic IPv4/IPv6 address racing so pg uses the first IPv4 result.
+dns.setDefaultResultOrder("ipv4first");
+if (typeof net.setDefaultAutoSelectFamily === "function") {
+  net.setDefaultAutoSelectFamily(false);
+}
 
 const app = express();
 const port = Number(process.env.PORT ?? 4000);
