@@ -9,66 +9,6 @@ button:focus-visible, select:focus-visible, a:focus-visible {
 }
 .cell:focus-visible { z-index: 2; outline-offset: -3px; }
 
-/* Desktop: compact workspace sized to the viewport, no page scrolling. */
-@media (min-width: 900px) and (min-height: 700px) {
-  html, body, #root { height: 100%; }
-  body { overflow: hidden; }
-  .app-shell {
-    height: 100dvh;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    padding-inline: clamp(24px, 4vw, 48px);
-  }
-  .topbar { height: 56px; flex: 0 0 56px; }
-  .hero { flex: 0 0 auto; padding: 12px 4px 10px; }
-  .hero h1 { font-size: clamp(32px, 3vw, 40px); line-height: 1.01; margin: 7px 0 5px; }
-  .hero-stamp { width: 62px; height: 62px; margin-right: 16px; }
-  .game-layout {
-    flex: 1 1 auto;
-    min-height: 0;
-    grid-template-columns: minmax(0, 1fr) minmax(285px, 350px);
-    align-items: center;
-    gap: clamp(20px, 2.8vw, 38px);
-  }
-  .board-column { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-  .board-heading { width: min(100%, calc(100dvh - 330px)); margin-bottom: 8px; }
-  .board-heading h2 { font-size: 20px; }
-  .sudoku-board {
-    width: min(100%, calc(100dvh - 330px));
-    flex: 0 0 auto;
-  }
-  .cell { font-size: clamp(13px, 1.4vw, 19px); }
-  .board-footer {
-    width: min(100%, calc(100dvh - 330px));
-    padding: 7px 2px 0;
-    gap: 11px;
-  }
-  .side-panel { width: 100%; gap: 7px; justify-content: center; }
-  .timer-card, .progress-card, .number-card, .actions-card { padding: 10px 12px; }
-  .timer-value { font-size: 28px; margin: 5px 0 4px; }
-  .progress-track { margin: 7px 0 5px; }
-  .number-heading { margin-bottom: 7px; }
-  .number-heading h3 { font-size: 15px; }
-  .number-pad { gap: 4px; }
-  .number-pad button { height: 36px; }
-  .number-pad button b { font-size: 14px; }
-  .tool-row { margin-top: 6px; gap: 4px; }
-  .tool-row button { padding: 6px 3px; }
-  .hint-button { padding: 8px 9px; }
-  .reset-button, .new-game-button { padding: 7px 3px; }
-  .bottom-strip { flex: 0 0 auto; margin-top: 6px; padding: 7px 2px; }
-  .quote { font-size: 12px; }
-  .stats { gap: 16px; }
-  footer { flex: 0 0 30px; height: 30px; margin-top: 0; }
-}
-
-/* On shorter screens, preserve access to controls rather than clipping them. */
-@media (max-width: 899px), (max-height: 699px) {
-  body { overflow-x: hidden; }
-}
-
 /* Warm confirmation dialog, matching the existing visual language. */
 .confirm-backdrop {
   position: fixed;
@@ -136,43 +76,6 @@ button:focus-visible, select:focus-visible, a:focus-visible {
 @keyframes confirm-in {
   from { opacity: 0; transform: translateY(7px) scale(.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-
-/* Final viewport balance: prevent the board legend and status strip from touching. */
-@media (min-width: 900px) and (min-height: 700px) {
-  .hero { padding-top: 9px; padding-bottom: 8px; }
-  .hero h1 { font-size: clamp(31px, 2.8vw, 38px); margin: 6px 0 4px; }
-  .sudoku-board,
-  .board-heading,
-  .board-footer {
-    width: min(100%, calc(100dvh - 430px));
-  }
-  .board-heading { margin-bottom: 7px; }
-  .board-footer { padding-top: 6px; font-size: 9px; gap: 10px; }
-  .side-panel { gap: 6px; }
-  .timer-card, .progress-card, .number-card, .actions-card {
-    padding: 8px 11px;
-  }
-  .timer-value { font-size: 27px; margin: 4px 0 3px; }
-  .progress-track { margin: 6px 0 4px; }
-  .number-heading { margin-bottom: 6px; }
-  .number-pad { gap: 4px; }
-  .number-pad button { height: 33px; }
-  .tool-row { margin-top: 5px; }
-  .tool-row button { padding: 5px 3px; }
-  .actions-card { gap: 6px; }
-  .hint-button { padding: 7px 9px; }
-  .reset-button, .new-game-button { padding: 6px 3px; }
-  .bottom-strip { margin-top: 2px; padding: 5px 2px; }
-  footer { flex-basis: 27px; height: 27px; }
-}
-@media (min-width: 900px) and (min-height: 700px) and (max-height: 760px) {
-  .sudoku-board,
-  .board-heading,
-  .board-footer {
-    width: min(100%, calc(100dvh - 390px));
-  }
 }
 
 
@@ -374,69 +277,129 @@ button:focus-visible, select:focus-visible, a:focus-visible {
 }
 
 
-/* A roomier desktop composition: larger board, centered puzzle column, balanced controls. */
-@media (min-width: 900px) and (min-height: 700px) {
+
+/* Unified desktop workspace: a single sizing system prevents overlapping panels. */
+@media (min-width: 900px) and (min-height: 780px) {
+  html, body, #root { height: 100%; }
+  body { overflow: hidden; }
   .app-shell {
-    max-width: 1400px;
-    padding-inline: clamp(28px, 3.2vw, 52px);
+    width: 100%;
+    max-width: 1440px;
+    height: 100dvh;
+    min-height: 0;
+    margin: 0 auto;
+    padding: 0 clamp(24px, 3.2vw, 48px);
+    display: grid;
+    grid-template-rows: 58px auto minmax(0, 1fr) auto 30px;
+    overflow: hidden;
   }
+  .topbar {
+    height: 58px;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 18px;
+  }
+  .top-nav { justify-self: center; gap: clamp(20px, 3vw, 38px); }
+  .top-actions { justify-self: end; gap: 10px; }
   .hero {
-    padding-top: 18px;
-    padding-bottom: 18px;
+    min-height: 132px;
+    padding: 14px 4px 13px;
+    align-items: center;
   }
   .hero h1 {
-    font-size: clamp(38px, 3.2vw, 47px);
+    font-size: clamp(36px, 3vw, 45px);
     line-height: 1.04;
+    margin: 9px 0 6px;
   }
+  .hero-stamp { width: 76px; height: 76px; margin-right: 24px; }
   .game-layout {
-    grid-template-columns: minmax(0, 540px) minmax(330px, 380px);
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 470px) minmax(320px, 370px);
     justify-content: center;
     align-items: center;
-    gap: clamp(38px, 4vw, 62px);
+    gap: clamp(24px, 3vw, 42px);
+    overflow: hidden;
   }
   .board-column {
     width: 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
     align-items: center;
   }
   .board-heading,
   .sudoku-board,
   .board-footer {
-    width: min(100%, calc(100dvh - 340px));
-    max-width: 500px;
+    width: min(100%, 470px, calc(100dvh - 360px));
+    max-width: 100%;
   }
-  .board-heading {
-    margin-bottom: 9px;
-  }
-  .board-heading h2 {
-    font-size: 23px;
-  }
+  .board-heading { margin: 0 0 8px; }
+  .board-heading h2 { font-size: 22px; }
+  .sudoku-board { flex: 0 0 auto; }
+  .cell { font-size: clamp(14px, 1.35vw, 20px); }
   .board-footer {
-    padding-top: 9px;
-    gap: 14px;
+    padding: 8px 2px 0;
+    gap: 13px;
+    font-size: 9px;
   }
   .side-panel {
     width: 100%;
-    max-width: 380px;
-    justify-self: center;
-    gap: 10px;
+    min-width: 0;
+    gap: 8px;
+    padding-top: 0;
+    justify-content: center;
   }
   .timer-card,
   .progress-card,
   .number-card,
-  .actions-card {
-    padding: 12px 14px;
+  .actions-card { padding: 10px 13px; }
+  .timer-value { font-size: 30px; margin: 5px 0 4px; }
+  .progress-track { margin: 7px 0 5px; }
+  .number-heading { margin-bottom: 7px; }
+  .number-heading h3 { font-size: 16px; }
+  .number-pad { gap: 5px; }
+  .number-pad button { height: clamp(31px, 4.2vh, 38px); }
+  .number-pad button b { font-size: 15px; }
+  .tool-row { margin-top: 7px; gap: 5px; }
+  .tool-row button { padding: 6px 4px; }
+  .actions-card { gap: 7px; }
+  .hint-button { padding: 8px 10px; }
+  .reset-button, .new-game-button { padding: 7px 4px; }
+  .bottom-strip { min-width: 0; margin-top: 8px; padding: 8px 2px; }
+  footer { height: 30px; margin-top: 0; }
+}
+
+/* A short desktop viewport scrolls naturally instead of squeezing controls together. */
+@media (min-width: 900px) and (max-height: 779px) {
+  html, body, #root { height: auto; min-height: 100%; }
+  body { overflow-x: hidden; overflow-y: auto; }
+  .app-shell {
+    width: 100%;
+    max-width: 1440px;
+    min-height: 100dvh;
+    height: auto;
+    margin: 0 auto;
+    padding-inline: clamp(24px, 3.2vw, 48px);
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
   }
-  .timer-value {
-    font-size: 32px;
-    margin: 7px 0 6px;
+  .topbar { min-height: 58px; }
+  .hero { padding: 20px 4px 18px; }
+  .game-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+    gap: 28px;
+    align-items: center;
   }
-  .number-pad button {
-    height: 39px;
-  }
-  .bottom-strip {
-    margin-top: 10px;
-    padding: 11px 2px;
-  }
+  .board-column { min-width: 0; align-items: center; }
+  .board-heading, .sudoku-board, .board-footer { width: min(100%, 440px); }
+  .side-panel { min-width: 0; }
+  .bottom-strip { margin-top: 18px; }
+  footer { min-height: 34px; }
 }
 
 /* Compact, tactile soundtrack controls in the top bar. */
