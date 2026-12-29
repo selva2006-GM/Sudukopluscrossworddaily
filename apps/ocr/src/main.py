@@ -349,8 +349,7 @@ def extract_grid(image):
 def read_digit(cell):
     height, width = cell.shape
 
-    # Keep more of the glyph: the previous 18% crop removed strokes from
-    # digits in this compact, shaded Sudoku image.
+    # Keep most of the glyph while excluding the cell borders.
     margin_y = int(height * 0.10)
     margin_x = int(width * 0.10)
     cell = cell[
@@ -369,42 +368,58 @@ def read_digit(cell):
         cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
     )
 
-    if cv2.countNonZero(binary) < 35:
+    # Very little foreground usually means this is an empty cell. This also
+    # avoids interpreting faint cell shading or border residue as a digit.
+    if cv2.countNonZero(binary) < 8000:
         return 0, 0
 
-    # Tesseract's raw-line mode works better for an isolated Sudoku glyph.
-    # Add a white quiet zone so the OCR engine does not treat the crop edge
-    # as part of the character.
-    ocr_image = 255 - binary
+    # A white quiet zone keeps the crop edge from being interpreted as ink.
     ocr_image = cv2.copyMakeBorder(
-        ocr_image, 16, 16, 16, 16,
+        255 - binary, 16, 16, 16, 16,
         cv2.BORDER_CONSTANT, value=255
     )
 
-    data = pytesseract.image_to_data(
-        ocr_image,
-        config="--oem 3 --psm 13 -c tessedit_char_whitelist=123456789",
-        output_type=pytesseract.Output.DICT
-    )
+    # Each mode segments an isolated glyph differently. Keep only reasonably
+    # confident single-digit results, then use agreement to reject noise.
+    votes = {}
+    scores = {}
+    for page_segmentation_mode in (8, 10, 13):
+        data = pytesseract.image_to_data(
+            ocr_image,
+            config=(
+                f"--oem 3 --psm {page_segmentation_mode} "
+                "-c tessedit_char_whitelist=123456789"
+            ),
+            output_type=pytesseract.Output.DICT
+        )
 
-    best_digit = 0
-    best_confidence = -1
+        pass_digit = 0
+        pass_confidence = -1
+        for digit, confidence in zip(data["text"], data["conf"]):
+            try:
+                confidence = float(confidence)
+            except (ValueError, TypeError):
+                continue
 
-    for digit, confidence in zip(data["text"], data["conf"]):
-        try:
-            confidence = float(confidence)
-        except (ValueError, TypeError):
-            continue
+            digit = digit.strip()
+            if (
+                len(digit) == 1
+                and digit in "123456789"
+                and confidence >= 33
+                and confidence > pass_confidence
+            ):
+                pass_digit = int(digit)
+                pass_confidence = confidence
 
-        digit = digit.strip()
-        # Accept one digit only. A zero-confidence read remains visible for
-        # manual review rather than silently becoming an empty cell.
-        if len(digit) == 1 and digit in "123456789" and confidence > best_confidence:
-            best_digit = int(digit)
-            best_confidence = confidence
+        if pass_digit:
+            votes[pass_digit] = votes.get(pass_digit, 0) + 1
+            scores[pass_digit] = max(scores.get(pass_digit, 0), pass_confidence)
 
-    return best_digit, round(max(best_confidence, 0), 2)
+    if not votes:
+        return 0, 0
 
+    best_digit = max(votes, key=lambda digit: (votes[digit], scores[digit]))
+    return best_digit, round(scores[best_digit], 2)
 
 def recognize_sudoku(image):
     grid_image, detection_method = extract_grid(image)
@@ -448,7 +463,7 @@ async def handle_request_validation(request: Request, exc: RequestValidationErro
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.2", "detectors": ["perspective", "grid-lines", "line-projection"]}
+    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.3", "detectors": ["perspective", "grid-lines", "line-projection"]}
 
 
 @app.post("/ocr")
