@@ -152,8 +152,10 @@ export default function App() {
     [customGrid]
   );
   const lowConfidenceCount = useMemo(
-    () => ocrConfidence.flat().filter((score) => score > 0 && score < 65).length,
-    [ocrConfidence]
+    () => customGrid.reduce((total, row, rowIndex) => total + row.filter((value, colIndex) =>
+      value !== 0 && (ocrConfidence[rowIndex]?.[colIndex] ?? 0) < 65
+    ).length, 0),
+    [customGrid, ocrConfidence]
   );
 
   useEffect(() => {
@@ -408,8 +410,9 @@ export default function App() {
       setCustomGrid(cloneGrid(result.grid));
       setOcrConfidence(result.confidence);
       setOcrNeedsReview(result.needs_review);
-      const clues = result.grid.flat().filter((value) => value > 0).length;
-      setOcrNotice(`Detected ${clues} clue numbers. Review the editable grid before sharing.`);
+      const clues = result.recognized_count ?? result.grid.flat().filter((value) => value > 0).length;
+      const method = result.detection_method === "grid-lines" ? "grid-line fallback" : "perspective detection";
+      setOcrNotice(`Detected ${clues} clue numbers with ${method}. Review the editable grid before sharing.`);
     } catch (error) {
       setOcrError(error instanceof Error ? error.message : "Could not scan this image.");
     } finally {
