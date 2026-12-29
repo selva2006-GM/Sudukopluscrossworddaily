@@ -1,9 +1,33 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X } from "lucide-react";
 import { cloneGrid, generatePuzzle, getConflicts, isComplete, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
 
 type Notes = Record<string, number[]>;
 type Snapshot = { grid: Grid; notes: Notes };
+type AppView = "play" | "daily" | "community";
+type CommunityPuzzle = {
+  id: string | number;
+  title: string;
+  author: string;
+  difficulty: Difficulty;
+  puzzle: Grid;
+  solution: Grid;
+  plays: number;
+  created_at: string;
+};
+const API_BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
+
+function getDailyDateKey(date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+async function fetchCommunityPuzzles(signal?: AbortSignal): Promise<CommunityPuzzle[]> {
+  const response = await fetch(`${API_BASE_URL}/api/community/puzzles`, { signal });
+  const payload = await response.json() as { puzzles?: CommunityPuzzle[]; error?: string };
+  if (!response.ok) throw new Error(payload.error || "Could not load community puzzles.");
+  return payload.puzzles ?? [];
+}
+
 const initial = generatePuzzle("easy");
 const keyOf = (r: number, c: number) => `${r}-${c}`;
 
@@ -24,6 +48,19 @@ export default function App() {
   const [message, setMessage] = useState("A little focus goes a long way.");
   const [showSettings, setShowSettings] = useState(false);
   const [confirmation, setConfirmation] = useState<null | { kind: "restart" } | { kind: "new"; level: Difficulty }>(null);
+  const [activeView, setActiveView] = useState<AppView>("play");
+  const [dailyStarted, setDailyStarted] = useState(false);
+  const [currentTitle, setCurrentTitle] = useState("Easy puzzle");
+  const dailyDateKey = useMemo(() => getDailyDateKey(), []);
+  const dailyPuzzle = useMemo(() => generatePuzzle("medium", dailyDateKey), [dailyDateKey]);
+  const [communityPuzzles, setCommunityPuzzles] = useState<CommunityPuzzle[]>([]);
+  const [communityLoading, setCommunityLoading] = useState(false);
+  const [communityError, setCommunityError] = useState("");
+  const [communityNotice, setCommunityNotice] = useState("");
+  const [publishTitle, setPublishTitle] = useState("");
+  const [publishAuthor, setPublishAuthor] = useState("Guest");
+  const [publishDifficulty, setPublishDifficulty] = useState<Difficulty>("easy");
+  const [publishing, setPublishing] = useState(false);
 
   const conflicts = useMemo(() => getConflicts(grid), [grid]);
   const complete = useMemo(() => isComplete(grid), [grid]);
@@ -31,10 +68,10 @@ export default function App() {
   const selectedValue = selected ? grid[selected[0]]?.[selected[1]] ?? 0 : 0;
 
   useEffect(() => {
-    if (paused || complete) return;
+    if (paused || complete || activeView === "community" || (activeView === "daily" && !dailyStarted)) return;
     const timer = window.setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [paused, complete]);
+  }, [paused, complete, activeView, dailyStarted]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -55,6 +92,22 @@ export default function App() {
   useEffect(() => {
     if (complete) setMessage("Beautifully done. Puzzle completed!");
   }, [complete]);
+
+  useEffect(() => {
+    if (activeView !== "community") return;
+    const controller = new AbortController();
+    setCommunityLoading(true);
+    setCommunityError("");
+    fetchCommunityPuzzles(controller.signal)
+      .then((items) => setCommunityPuzzles(items))
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setCommunityError(error instanceof Error ? error.message : "Could not load community puzzles.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCommunityLoading(false);
+      });
+    return () => controller.abort();
+  }, [activeView]);
 
   function remember() {
     setHistory((items) => [...items.slice(-99), { grid: cloneGrid(grid), notes: { ...notes } }]);
@@ -112,11 +165,76 @@ export default function App() {
     if (!selected) return;
     setSelected([(selected[0] + dr + 9) % 9, (selected[1] + dc + 9) % 9]);
   }
+  function loadPuzzle(nextPuzzle: Grid, nextSolution: Grid, level: Difficulty, title: string) {
+    setDifficulty(level);
+    setCurrentTitle(title);
+    setPuzzle(cloneGrid(nextPuzzle));
+    setSolution(cloneGrid(nextSolution));
+    setGrid(cloneGrid(nextPuzzle));
+    setNotes({});
+    setHistory([]);
+    setFuture([]);
+    setSeconds(0);
+    setMistakes(0);
+    setPaused(false);
+    setNoteMode(false);
+    setSelected([0, 0]);
+    setMessage("A fresh grid. Make it yours.");
+  }
+
   function newGame(level = difficulty) {
     const generated = generatePuzzle(level);
-    setDifficulty(level); setPuzzle(cloneGrid(generated.puzzle)); setSolution(cloneGrid(generated.solution));
-    setGrid(cloneGrid(generated.puzzle)); setNotes({}); setHistory([]); setFuture([]);
-    setSeconds(0); setMistakes(0); setPaused(false); setSelected([0, 0]); setMessage("A fresh grid. Make it yours.");
+    loadPuzzle(generated.puzzle, generated.solution, level, `${level.charAt(0).toUpperCase() + level.slice(1)} puzzle`);
+    setDailyStarted(false);
+    setActiveView("play");
+  }
+
+  function startDailyChallenge() {
+    loadPuzzle(dailyPuzzle.puzzle, dailyPuzzle.solution, "medium", "Daily challenge");
+    setDailyStarted(true);
+    setActiveView("daily");
+  }
+
+  function playCommunityPuzzle(item: CommunityPuzzle) {
+    loadPuzzle(item.puzzle, item.solution, item.difficulty, item.title);
+    setDailyStarted(false);
+    setActiveView("play");
+    setCommunityPuzzles((items) => items.map((puzzleItem) =>
+      puzzleItem.id === item.id ? { ...puzzleItem, plays: puzzleItem.plays + 1 } : puzzleItem
+    ));
+    void fetch(`${API_BASE_URL}/api/community/puzzles/${item.id}/play`, { method: "POST" }).catch(() => undefined);
+  }
+
+  async function publishPuzzle(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (publishTitle.trim().length < 3 || publishing) return;
+    setPublishing(true);
+    setCommunityError("");
+    setCommunityNotice("");
+    try {
+      const generated = generatePuzzle(publishDifficulty);
+      const response = await fetch(`${API_BASE_URL}/api/community/puzzles`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: publishTitle.trim(),
+          author: publishAuthor.trim() || "Guest",
+          difficulty: publishDifficulty,
+          puzzle: generated.puzzle,
+          solution: generated.solution,
+        }),
+      });
+      const payload = await response.json() as { puzzle?: CommunityPuzzle; error?: string };
+      if (!response.ok) throw new Error(payload.error || "Could not publish this puzzle.");
+      setCommunityNotice(`“${payload.puzzle?.title ?? publishTitle}” is now in the community library.`);
+      setPublishTitle("");
+      const items = await fetchCommunityPuzzles();
+      setCommunityPuzzles(items);
+    } catch (error) {
+      setCommunityError(error instanceof Error ? error.message : "Could not publish this puzzle.");
+    } finally {
+      setPublishing(false);
+    }
   }
   function resetGame() {
     setGrid(cloneGrid(puzzle)); setNotes({}); setHistory([]); setFuture([]); setSeconds(0); setMistakes(0); setPaused(false); setMessage("Back to a clean slate.");
@@ -136,15 +254,26 @@ export default function App() {
   return <main className="app-shell">
     <header className="topbar">
       <a className="brand" href="#home" aria-label="Sudoku Studio home"><span className="brand-mark"><span/><span/><span/><span/></span><span>SUDOKU <b>STUDIO</b></span></a>
-      <nav className="top-nav"><a className="active" href="#play">Play</a><a href="#daily" onClick={(e) => { e.preventDefault(); setMessage("Daily challenges are coming in Phase 4."); }}>Daily</a><a href="#community" onClick={(e) => { e.preventDefault(); setMessage("The community puzzle library is coming soon."); }}>Community</a></nav>
+      <nav className="top-nav" aria-label="Main navigation">
+        <button className={activeView === "play" ? "active" : ""} aria-current={activeView === "play" ? "page" : undefined} onClick={() => setActiveView("play")}>Play</button>
+        <button className={activeView === "daily" ? "active" : ""} aria-current={activeView === "daily" ? "page" : undefined} onClick={() => setActiveView("daily")}>Daily</button>
+        <button className={activeView === "community" ? "active" : ""} aria-current={activeView === "community" ? "page" : undefined} onClick={() => setActiveView("community")}>Community</button>
+      </nav>
       <div className="top-actions"><button className="icon-button settings-button" onClick={() => setShowSettings((v) => !v)} aria-label="Settings"><Settings2 size={18}/></button><button className="profile-chip" onClick={() => setMessage("Profiles arrive in Phase 2.")}><span className="avatar">S</span><span>Guest</span><ChevronDown size={14}/></button></div>
     </header>
 
-    <section className="hero"><div><div className="eyebrow"><Sparkles size={13}/> A QUIETER KIND OF COMPETITION</div><h1>Make room for<br/><em>one more</em> thought.</h1><p>Find your rhythm, one square at a time.</p></div><div className="hero-stamp"><span>THE DAILY<br/>RITUAL</span><div className="stamp-grid">{Array.from({length:9},(_,i)=><i key={i} className={i===4||i===0||i===8?"filled":""}/>)}</div></div></section>
+    <section className="hero">
+      <div>
+        <div className="eyebrow"><Sparkles size={13}/> {activeView === "daily" ? "ONE SHARED GRID, EVERY DAY" : activeView === "community" ? "MADE BY PLAYERS, SHARED WITH EVERYONE" : "A QUIETER KIND OF COMPETITION"}</div>
+        <h1>{activeView === "daily" ? <>One puzzle,<br/><em>every day.</em></> : activeView === "community" ? <>Find your next<br/><em>favourite grid.</em></> : <>Make room for<br/><em>one more</em> thought.</>}</h1>
+        <p>{activeView === "daily" ? "A fresh challenge, refreshed at midnight." : activeView === "community" ? "Discover puzzles made by the Sudoku Studio community." : "Find your rhythm, one square at a time."}</p>
+      </div>
+      <div className="hero-stamp"><span>THE DAILY<br/>RITUAL</span><div className="stamp-grid">{Array.from({length:9},(_,i)=><i key={i} className={i===4||i===0||i===8?"filled":""}/>)}</div></div>
+    </section>
 
-    <section className="game-layout" id="play">
+    {(activeView === "play" || (activeView === "daily" && dailyStarted)) && <section className="game-layout" id="play">
       <div className="board-column">
-        <div className="board-heading"><div><span className="section-kicker">YOUR PUZZLE</span><h2>{difficulty.charAt(0).toUpperCase() + difficulty.slice(1)} puzzle</h2></div><div className="difficulty-wrap"><span className={`difficulty-dot ${difficulty}`}/><select aria-label="Difficulty" value={difficulty} onChange={(e) => setConfirmation({ kind: "new", level: e.target.value as Difficulty })}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select><ChevronDown size={14}/></div></div>
+        <div className="board-heading"><div><span className="section-kicker">{activeView === "daily" ? `DAILY CHALLENGE · ${dailyDateKey}` : "YOUR PUZZLE"}</span><h2>{currentTitle}</h2></div><div className="difficulty-wrap"><span className={`difficulty-dot ${difficulty}`}/><select aria-label="Difficulty" value={difficulty} onChange={(e) => setConfirmation({ kind: "new", level: e.target.value as Difficulty })}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select><ChevronDown size={14}/></div></div>
         <div className={`sudoku-board ${paused ? "is-paused" : ""}`} role="grid" aria-label="Sudoku board">
           {grid.map((row,r) => row.map((value,c) => {
             const isSelected = selected?.[0] === r && selected?.[1] === c;
@@ -166,12 +295,65 @@ export default function App() {
         <div className="number-card"><div className="number-heading"><div><span className="section-kicker">YOUR NEXT MOVE</span><h3>Choose a number</h3></div><button className={`note-toggle ${noteMode?"active":""}`} onClick={() => setNoteMode((v) => !v)}><Pencil size={14}/> Notes</button></div><div className="number-pad">{Array.from({length:9},(_,i)=>i+1).map((n)=>{const count=grid.flat().filter(v=>v===n).length;return <button key={n} disabled={paused||complete} className={selectedValue===n?"chosen":""} onClick={()=>enterNumber(n)}><b>{n}</b><small>{9-count} left</small></button>;})}</div><div className="tool-row"><button onClick={erase} disabled={paused}><Eraser size={15}/> Erase</button><button onClick={undo} disabled={!history.length}><Undo2 size={15}/> Undo</button><button onClick={redo} disabled={!future.length}><Redo2 size={15}/> Redo</button></div></div>
         <div className="actions-card"><button className="hint-button" onClick={hint} disabled={paused||complete}><Lightbulb size={16}/> Get a hint <span>1 cell</span></button><button className="reset-button" onClick={() => setConfirmation({ kind: "restart" })}><RotateCcw size={15}/> Restart puzzle</button><button className="new-game-button" onClick={() => setConfirmation({ kind: "new", level: difficulty })}><Sparkles size={15}/> New puzzle</button></div>
       </aside>
-    </section>
+    </section>}
 
-    <section className="bottom-strip"><div className="quote"><span className="quote-mark">“</span><span>{message}</span></div><div className="stats"><div><Flame size={16}/><span><b>{mistakes}</b><small>mistakes</small></span></div><div><Trophy size={16}/><span><b>{history.length}</b><small>moves undone</small></span></div><div><Check size={16}/><span><b>{complete?"Complete":"In progress"}</b><small>your status</small></span></div></div></section>
+    {activeView === "daily" && !dailyStarted && <section className="daily-view">
+      <article className="daily-card">
+        <span className="section-kicker">TODAY'S CHALLENGE · {dailyDateKey}</span>
+        <h2>A little ritual, just for today.</h2>
+        <p>Everyone gets the same medium puzzle for this date. Take your time, make careful notes, and see how far you can get.</p>
+        <div className="daily-metrics">
+          <div><b>MEDIUM</b><span>Difficulty</span></div>
+          <div><b>{dailyPuzzle.puzzle.flat().filter(Boolean).length}</b><span>Starting clues</span></div>
+          <div><b>1 / DAY</b><span>Shared puzzle</span></div>
+        </div>
+        <button className="new-game-button daily-start" onClick={startDailyChallenge}><Play size={15}/> Start today's challenge</button>
+      </article>
+      <aside className="daily-side-card">
+        <div className="daily-mark"><CalendarDays size={22}/></div>
+        <span className="section-kicker">THE DAILY RITUAL</span>
+        <h3>Small steps. Clear mind.</h3>
+        <p>Your daily grid is generated from the date, so everyone opening the challenge today receives the same puzzle.</p>
+      </aside>
+    </section>}
+
+    {activeView === "community" && <section className="community-view">
+      <div className="community-heading">
+        <div><span className="section-kicker">THE PUBLIC PUZZLE LIBRARY</span><h2>A good puzzle deserves to be shared.</h2><p>Publish a fresh grid or pick one from the community collection.</p></div>
+        <div className="community-count"><Users size={17}/><span>{communityPuzzles.length} <small>shared puzzles</small></span></div>
+      </div>
+      <div className="community-layout">
+        <form className="publish-card" onSubmit={publishPuzzle}>
+          <div className="publish-card-heading"><span className="section-kicker">CONTRIBUTE A GRID</span><h3>Share a puzzle</h3><p>Create a unique puzzle and add it to the public library.</p></div>
+          <label>Puzzle title<input value={publishTitle} onChange={(event) => setPublishTitle(event.target.value)} minLength={3} maxLength={60} placeholder="e.g. A quiet Sunday" required/></label>
+          <label>Display name<input value={publishAuthor} onChange={(event) => setPublishAuthor(event.target.value)} minLength={2} maxLength={32} placeholder="Guest"/></label>
+          <label>Difficulty<select value={publishDifficulty} onChange={(event) => setPublishDifficulty(event.target.value as Difficulty)}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select></label>
+          <button className="new-game-button publish-button" type="submit" disabled={publishing || publishTitle.trim().length < 3}>{publishing ? "Publishing…" : <><Sparkles size={15}/> Publish puzzle</>}</button>
+          <p className="publish-note">Your puzzle will be public. Account sign-in and ownership controls will be added in a later phase.</p>
+        </form>
+        <div className="library-panel">
+          <div className="library-panel-heading"><div><span className="section-kicker">COMMUNITY PICKS</span><h3>Recently shared</h3></div><button className="refresh-button" onClick={() => { setCommunityLoading(true); fetchCommunityPuzzles().then(setCommunityPuzzles).catch((error: unknown) => setCommunityError(error instanceof Error ? error.message : "Could not refresh puzzles.")).finally(() => setCommunityLoading(false)); }}><RotateCcw size={14}/> Refresh</button></div>
+          {communityNotice && <p className="community-notice"><Check size={14}/> {communityNotice}</p>}
+          {communityError && <div className="community-error"><b>Community connection unavailable</b><span>{communityError}</span><small>Set DATABASE_URL in apps/api/.env and restart the API to enable sharing.</small></div>}
+          {communityLoading ? <div className="community-empty">Loading the community library…</div> : communityPuzzles.length === 0 && !communityError ? <div className="community-empty"><Users size={25}/><b>The library is waiting for its first puzzle.</b><span>Be the first to share a grid.</span></div> : <div className="community-grid">
+            {communityPuzzles.map((item) => <article className="community-puzzle-card" key={item.id}>
+              <div className="community-mini-grid" aria-label="Puzzle preview">{item.puzzle.flat().map((value, index) => <i key={index}>{value || ""}</i>)}</div>
+              <div className="community-puzzle-info">
+                <div className="community-puzzle-meta"><span className={`difficulty-pill ${item.difficulty}`}>{item.difficulty}</span><span>{item.plays} plays</span></div>
+                <h4>{item.title}</h4>
+                <p>By {item.author} · {item.puzzle.flat().filter(Boolean).length} clues</p>
+                <button onClick={() => playCommunityPuzzle(item)}>Play this puzzle <Play size={13}/></button>
+              </div>
+            </article>)}
+          </div>}
+        </div>
+      </div>
+    </section>}
+
+    {((activeView === "play") || (activeView === "daily" && dailyStarted)) && <section className="bottom-strip"><div className="quote"><span className="quote-mark">“</span><span>{message}</span></div><div className="stats"><div><Flame size={16}/><span><b>{mistakes}</b><small>mistakes</small></span></div><div><Trophy size={16}/><span><b>{history.length}</b><small>moves undone</small></span></div><div><Check size={16}/><span><b>{complete?"Complete":"In progress"}</b><small>your status</small></span></div></div></section>
     {confirmation && <div className="confirm-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmation(null); }}><section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><div className="confirm-icon">{confirmation.kind === "restart" ? <RotateCcw size={19}/> : <Sparkles size={19}/>}</div><span className="section-kicker">ONE MOMENT</span><h3 id="confirm-title">{confirmation.kind === "restart" ? "Restart this puzzle?" : "Start a new puzzle?"}</h3><p>{confirmation.kind === "restart" ? "Your entries, notes and timer will be cleared. The original puzzle will stay the same." : `Your current progress will be replaced by a fresh ${confirmation.level} puzzle.`}</p><div className="confirm-actions"><button className="confirm-cancel" onClick={() => setConfirmation(null)}>Cancel</button><button className="confirm-accept" onClick={() => { if (confirmation.kind === "restart") resetGame(); else newGame(confirmation.level); setConfirmation(null); }}>Confirm</button></div></section></div>}
     {showSettings && <div className="settings-popover"><div><b>Game preferences</b><button onClick={() => setShowSettings(false)} aria-label="Close settings"><X size={15}/></button></div><label><input type="checkbox" checked={showMistakes} onChange={(e)=>setShowMistakes(e.target.checked)}/> Highlight conflicts</label><p>More settings and custom themes will arrive in the customization phase.</p></div>}
-    {complete && <div className="completion-toast"><span className="completion-icon"><Trophy size={20}/></span><div><b>Puzzle complete!</b><span>You finished in {formatTime(seconds)}.</span></div><button onClick={() => setConfirmation({ kind: "new", level: difficulty })}>Play again</button></div>}
+    {complete && activeView !== "community" && <div className="completion-toast"><span className="completion-icon"><Trophy size={20}/></span><div><b>Puzzle complete!</b><span>You finished in {formatTime(seconds)}.</span></div><button onClick={() => setConfirmation({ kind: "new", level: difficulty })}>Play again</button></div>}
     <footer><span>© 2026 SUDOKU STUDIO</span><span>Made for the love of a good puzzle.</span><span>PHASE 01 · THE FOUNDATIONS</span></footer>
   </main>;
 }
