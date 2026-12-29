@@ -336,8 +336,9 @@ def extract_grid(image):
     ], dtype="float32")
 
     transform = cv2.getPerspectiveTransform(corners, target)
+    # Warp the grayscale frame: read_digit() expects each cell to be 2D.
     warped = cv2.warpPerspective(
-        image, transform, (900, 900),
+        gray, transform, (900, 900),
         flags=cv2.INTER_CUBIC,
         borderMode=cv2.BORDER_REPLICATE
     )
