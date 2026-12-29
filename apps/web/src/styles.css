@@ -298,3 +298,26 @@ button:focus-visible, select:focus-visible, a:focus-visible {
   .community-view { overflow: visible; }
   .community-grid { grid-template-columns: 1fr; }
 }
+
+
+/* Keep Play, Daily and Community reachable on narrow screens. */
+@media (max-width: 680px) {
+  .topbar {
+    height: auto;
+    min-height: 64px;
+    flex-wrap: wrap;
+    padding-bottom: 0;
+  }
+  .top-nav {
+    order: 3;
+    display: flex;
+    width: 100%;
+    height: 42px;
+    justify-content: center;
+    gap: clamp(24px, 8vw, 42px);
+    border-top: 1px solid var(--line);
+  }
+  .top-nav button { height: 42px; }
+  .top-actions { gap: 7px; }
+  .app-shell { padding-inline: 14px; }
+}
