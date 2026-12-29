@@ -148,7 +148,7 @@ export default function App() {
   const customConflicts = useMemo(() => getConflicts(customGrid), [customGrid]);
   const customClueCount = useMemo(() => customGrid.flat().filter((value) => value !== 0).length, [customGrid]);
   const customPuzzleText = useMemo(
-    () => customGrid.map((row) => row.map((value) => value || ".").join("")).join("\n"),
+    () => customGrid.map((row) => row.map((value) => value || "0").join("")).join("\n"),
     [customGrid]
   );
   const lowConfidenceCount = useMemo(
