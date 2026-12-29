@@ -60,3 +60,25 @@ sudoku-studio/
 ```
 
 OCR ingestion with OpenCV + Tesseract remains a later phase.
+
+## Custom puzzles and image scanning
+
+The Community page supports:
+- Manual 9×9 clue entry with live duplicate checks across rows, columns, and 3×3 boxes.
+- Sudoku image scanning through the Python OCR service (OpenCV + Tesseract).
+- Editable OCR results with low-confidence digits highlighted for review.
+- A copyable nine-line puzzle text format where `0` represents an empty cell.
+- A unique-solution check before a custom puzzle can be published.
+
+Start the OCR service separately from the repository root:
+
+```bash
+python3 -m venv .venv-ocr
+source .venv-ocr/bin/activate
+sudo apt install -y tesseract-ocr
+pip install -r apps/ocr/requirements.txt
+cd apps/ocr/src
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+Keep the OCR process running while scanning images in the web app. See [apps/ocr/README.md](apps/ocr/README.md) for setup and image guidance. The frontend defaults to `http://localhost:8000`; set `VITE_OCR_API_URL` in `apps/web/.env` to use another OCR server.
