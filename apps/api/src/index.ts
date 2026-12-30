@@ -253,23 +253,25 @@ function readSessionToken(req: express.Request): string | null {
   return null;
 }
 
+function sessionCookieOptions() {
+  const sameSite = process.env.COOKIE_SAME_SITE === "none" ? "none" : "lax";
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production" || sameSite === "none",
+    sameSite,
+    path: "/",
+  } as const;
+}
+
 function setSessionCookie(res: express.Response, token: string): void {
   res.cookie(SESSION_COOKIE, token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
+    ...sessionCookieOptions(),
     maxAge: SESSION_DURATION_MS,
   });
 }
 
 function clearSessionCookie(res: express.Response): void {
-  res.clearCookie(SESSION_COOKIE, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-  });
+  res.clearCookie(SESSION_COOKIE, sessionCookieOptions());
 }
 
 async function getAuthenticatedUser(req: express.Request): Promise<AuthUser | null> {
