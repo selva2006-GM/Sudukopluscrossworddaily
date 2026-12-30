@@ -873,3 +873,176 @@ button:focus-visible, select:focus-visible, a:focus-visible {
   margin: 0;
 }
 .custom-puzzle-card .custom-share-fields label { margin: 0; }
+
+
+/* Account access: warm, quiet dialog matching the Sudoku Studio interface. */
+.auth-dialog {
+  width: min(100%, 430px);
+  padding: 25px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 0 22px 70px #211d1740;
+  animation: confirm-in .16s ease-out;
+}
+.auth-dialog-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 17px;
+}
+.auth-dialog-top .confirm-icon { margin: 0; }
+.auth-close {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+.auth-dialog h3 {
+  margin: 8px 0;
+  color: var(--ink);
+  font: 500 27px 'Playfair Display', serif;
+}
+.auth-dialog > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.auth-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin: 21px 0 16px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f7f4ed;
+}
+.auth-mode-tabs button {
+  min-height: 35px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #817b70;
+  font-size: 11px;
+}
+.auth-mode-tabs button.active {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 4px #322a1a12;
+  font-weight: 600;
+}
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.auth-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #777165;
+  font-size: 10px;
+}
+.auth-form label > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #fffefa;
+  color: #9b907f;
+}
+.auth-form label > div:focus-within {
+  border-color: #c58a59;
+  box-shadow: 0 0 0 3px #c58a5918;
+}
+.auth-form input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 12px 'DM Sans';
+}
+.auth-form input:focus { outline: 0; }
+.auth-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  margin-top: 4px;
+  border: 1px solid var(--ink);
+  border-radius: 5px;
+  background: var(--ink);
+  color: white;
+  font-size: 11px;
+}
+.auth-submit:hover:not(:disabled) { background: #454237; }
+.auth-submit:disabled { opacity: .55; }
+.auth-signout { margin-top: 20px; }
+.auth-error {
+  margin: 0;
+  padding: 9px 10px;
+  border-radius: 5px;
+  background: #fbefec;
+  color: #a35046;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.auth-dialog .auth-footnote {
+  margin-top: 15px;
+  color: #9a9488;
+  font-size: 10px;
+  line-height: 1.55;
+}
+.auth-account-email {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 18px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #faf8f2;
+  color: #6f695f;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.auth-required-note {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 14px;
+  padding: 11px 12px;
+  border: 1px solid #e8dece;
+  border-radius: 5px;
+  background: #faf6ef;
+  color: #816b54;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.auth-required-note > svg { flex: 0 0 auto; }
+.auth-required-note span { flex: 1; }
+.auth-required-note button {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--accent-dark);
+  font-size: 10px;
+  font-weight: 700;
+}
+@media (max-width: 600px) {
+  .auth-dialog { padding: 20px; }
+  .auth-dialog h3 { font-size: 24px; }
+}
