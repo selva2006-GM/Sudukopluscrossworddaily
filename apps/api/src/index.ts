@@ -50,6 +50,13 @@ const publishSchema = z.object({
   solution: solutionSchema,
 });
 
+const leaderboardScoreSchema = z.object({
+  difficulty: z.enum(["easy", "medium", "hard", "expert"]),
+  elapsedSeconds: z.number().int().min(1).max(86_400),
+  mistakes: z.number().int().min(0).max(10_000),
+  puzzleTitle: z.string().trim().min(1).max(60).default("Sudoku puzzle"),
+});
+
 const registerSchema = z.object({
   name: z.string().trim().min(2, "Name must contain at least 2 characters.").max(32),
   email: z.string().trim().email().max(255).transform((value) => value.toLowerCase()),
@@ -385,6 +392,20 @@ async function ensureSchema(): Promise<void> {
         ON community_puzzles (created_at DESC);
       CREATE INDEX IF NOT EXISTS community_puzzles_owner_idx
         ON community_puzzles (owner_id);
+
+      CREATE TABLE IF NOT EXISTS leaderboard_scores (
+        id BIGSERIAL PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+        difficulty VARCHAR(10) NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard', 'expert')),
+        elapsed_seconds INTEGER NOT NULL CHECK (elapsed_seconds > 0 AND elapsed_seconds <= 86400),
+        mistakes INTEGER NOT NULL DEFAULT 0 CHECK (mistakes >= 0),
+        puzzle_title VARCHAR(60) NOT NULL DEFAULT 'Sudoku puzzle',
+        completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS leaderboard_scores_user_level_idx
+        ON leaderboard_scores (user_id, difficulty, elapsed_seconds, mistakes);
+      CREATE INDEX IF NOT EXISTS leaderboard_scores_completed_at_idx
+        ON leaderboard_scores (completed_at DESC);
     `).then(() => undefined).catch((error: unknown) => {
       schemaPromise = null;
       throw error;
@@ -778,6 +799,69 @@ app.post("/api/community/puzzles/:id/play", async (req, res) => {
   } catch (error) {
     console.error("Puzzle play count failed:", error);
     res.status(500).json({ error: "Could not update the play count." });
+  }
+});
+
+
+app.get("/api/leaderboard", async (req, res) => {
+  if (!databaseRequired(res)) return;
+  const requestedDifficulty = req.query.difficulty;
+  const difficulty = requestedDifficulty === undefined || requestedDifficulty === "all" ? null : requestedDifficulty;
+  if (difficulty !== null && !["easy", "medium", "hard", "expert"].includes(String(difficulty))) {
+    return res.status(400).json({ error: "Choose a valid difficulty filter." });
+  }
+
+  try {
+    await ensureSchema();
+    const result = await pool!.query(
+      `WITH personal_bests AS (
+         SELECT
+           scores.user_id,
+           users.name,
+           scores.difficulty,
+           scores.elapsed_seconds,
+           scores.mistakes,
+           scores.completed_at,
+           ROW_NUMBER() OVER (
+             PARTITION BY scores.user_id, scores.difficulty
+             ORDER BY scores.elapsed_seconds ASC, scores.mistakes ASC, scores.completed_at ASC
+           ) AS personal_rank
+         FROM leaderboard_scores AS scores
+         INNER JOIN auth_users AS users ON users.id = scores.user_id
+       )
+       SELECT name, difficulty, elapsed_seconds, mistakes, completed_at
+       FROM personal_bests
+       WHERE personal_rank = 1 AND ($1::text IS NULL OR difficulty = $1)
+       ORDER BY elapsed_seconds ASC, mistakes ASC, completed_at ASC
+       LIMIT 100`,
+      [difficulty],
+    );
+    res.json({ scores: result.rows });
+  } catch (error) {
+    console.error("Leaderboard query failed:", error);
+    res.status(500).json({ error: "Could not load the leaderboard." });
+  }
+});
+
+app.post("/api/leaderboard/scores", requireAuth, async (req, res) => {
+  if (!databaseRequired(res)) return;
+  const parsed = leaderboardScoreSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "The puzzle result is invalid. Please finish the puzzle and try again." });
+  }
+
+  const user = res.locals.authUser as AuthUser;
+  try {
+    const result = await pool!.query(
+      `INSERT INTO leaderboard_scores (user_id, difficulty, elapsed_seconds, mistakes, puzzle_title)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, difficulty, elapsed_seconds, mistakes, puzzle_title, completed_at`,
+      [user.id, parsed.data.difficulty, parsed.data.elapsedSeconds, parsed.data.mistakes, parsed.data.puzzleTitle],
+    );
+    res.status(201).json({ score: result.rows[0], message: "Your result has been added to the leaderboard." });
+  } catch (error) {
+    console.error("Leaderboard score save failed:", error);
+    res.status(500).json({ error: "Could not save your result. Please try again." });
   }
 });
 
