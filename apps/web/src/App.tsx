@@ -2,10 +2,13 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2, Grid3X3, UserRound, Mail, Lock, LogOut } from "lucide-react";
 import { cloneGrid, createEmptyGrid, countSolutions, generatePuzzle, getConflicts, isComplete, solveGrid, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
 import { scanSudoku } from "./services/ocr";
+import PuzzleSelectView from "./PuzzleSelectView";
+import LearnView from "./LearnView";
+import LeaderboardView from "./LeaderboardView";
 
 type Notes = Record<string, number[]>;
 type Snapshot = { grid: Grid; notes: Notes };
-type AppView = "play" | "daily" | "community";
+type AppView = "play" | "select" | "learn" | "leaderboard" | "daily" | "community";
 type AuthUser = { id: string; name: string; email: string };
 type AuthMode = "login" | "register" | "verify" | "forgot" | "reset";
 type CommunityPuzzle = {
@@ -153,6 +156,7 @@ export default function App() {
   const [musicOn, setMusicOn] = useState(false);
   const [musicVolume, setMusicVolume] = useState(0.32);
   const musicRef = useRef<AmbientMusicEngine | null>(null);
+  const leaderboardSavedRef = useRef(false);
 
   const conflicts = useMemo(() => getConflicts(grid), [grid]);
   const complete = useMemo(() => isComplete(grid), [grid]);
@@ -226,7 +230,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (paused || complete || activeView === "community" || (activeView === "daily" && !dailyStarted)) return;
+    if (paused || complete || (activeView !== "play" && !(activeView === "daily" && dailyStarted))) return;
     const timer = window.setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => window.clearInterval(timer);
   }, [paused, complete, activeView, dailyStarted]);
@@ -251,7 +255,7 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
       if (target instanceof HTMLElement && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      if (activeView === "community" || (activeView === "daily" && !dailyStarted)) return;
+      if (activeView !== "play" && !(activeView === "daily" && dailyStarted)) return;
       if (confirmation) { if (event.key === "Escape") setConfirmation(null); return; }
       if (event.key >= "1" && event.key <= "9") { event.preventDefault(); enterNumber(Number(event.key)); }
       else if (event.key === "Backspace" || event.key === "Delete" || event.key === "0") { event.preventDefault(); erase(); }
@@ -272,7 +276,29 @@ export default function App() {
   }, [complete]);
 
   useEffect(() => {
-    if (activeView !== "community") return;
+    if (!complete || !authUser || leaderboardSavedRef.current) return;
+    leaderboardSavedRef.current = true;
+    void fetch(`${API_BASE_URL}/api/leaderboard/scores`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        difficulty,
+        elapsedSeconds: Math.max(seconds, 1),
+        mistakes,
+        puzzleTitle: currentTitle,
+      }),
+    }).then(async (response) => {
+      const payload = await response.json() as { message?: string; error?: string };
+      if (!response.ok) throw new Error(payload.error || "Could not save your leaderboard result.");
+      setMessage("Your completed time has been added to the leaderboard.");
+    }).catch((error: unknown) => {
+      setMessage(error instanceof Error ? error.message : "Your puzzle is complete, but the leaderboard result could not be saved.");
+    });
+  }, [complete, authUser, difficulty, seconds, mistakes, currentTitle]);
+
+  useEffect(() => {
+    if (activeView !== "community" && activeView !== "select") return;
     const controller = new AbortController();
     setCommunityLoading(true);
     setCommunityError("");
@@ -359,6 +385,7 @@ export default function App() {
     setSelected([(selected[0] + dr + 9) % 9, (selected[1] + dc + 9) % 9]);
   }
   function loadPuzzle(nextPuzzle: Grid, nextSolution: Grid, level: Difficulty, title: string) {
+    leaderboardSavedRef.current = false;
     setDifficulty(level);
     setCurrentTitle(title);
     setPuzzle(cloneGrid(nextPuzzle));
@@ -711,6 +738,9 @@ export default function App() {
       <a className="brand" href="#home" aria-label="Sudoku Studio home"><span className="brand-mark"><span/><span/><span/><span/></span><span>SUDOKU <b>STUDIO</b></span></a>
       <nav className="top-nav" aria-label="Main navigation">
         <button className={activeView === "play" ? "active" : ""} aria-current={activeView === "play" ? "page" : undefined} onClick={() => setActiveView("play")}>Play</button>
+        <button className={activeView === "select" ? "active" : ""} aria-current={activeView === "select" ? "page" : undefined} onClick={() => setActiveView("select")}>Puzzles</button>
+        <button className={activeView === "learn" ? "active" : ""} aria-current={activeView === "learn" ? "page" : undefined} onClick={() => setActiveView("learn")}>Learn</button>
+        <button className={activeView === "leaderboard" ? "active" : ""} aria-current={activeView === "leaderboard" ? "page" : undefined} onClick={() => setActiveView("leaderboard")}>Ranks</button>
         <button className={activeView === "daily" ? "active" : ""} aria-current={activeView === "daily" ? "page" : undefined} onClick={() => setActiveView("daily")}>Daily</button>
         <button className={activeView === "community" ? "active" : ""} aria-current={activeView === "community" ? "page" : undefined} onClick={() => setActiveView("community")}>Community</button>
       </nav>
@@ -730,9 +760,9 @@ export default function App() {
 
     <section className="hero">
       <div>
-        <div className="eyebrow"><Sparkles size={13}/> {activeView === "daily" ? "ONE SHARED GRID, EVERY DAY" : activeView === "community" ? "MADE BY PLAYERS, SHARED WITH EVERYONE" : "A QUIETER KIND OF COMPETITION"}</div>
-        <h1>{activeView === "daily" ? <>One puzzle,<br/><em>every day.</em></> : activeView === "community" ? <>Find your next<br/><em>favourite grid.</em></> : <>Make room for<br/><em>one more</em> thought.</>}</h1>
-        <p>{activeView === "daily" ? "A fresh challenge, refreshed at midnight UTC." : activeView === "community" ? "Discover puzzles made by the Sudoku Studio community." : "Find your rhythm, one square at a time."}</p>
+        <div className="eyebrow"><Sparkles size={13}/> {activeView === "daily" ? "ONE SHARED GRID, EVERY DAY" : activeView === "community" ? "MADE BY PLAYERS, SHARED WITH EVERYONE" : activeView === "select" ? "FIND THE RIGHT LEVEL FOR TODAY" : activeView === "learn" ? "PRACTICE THE CRAFT OF SOLVING" : activeView === "leaderboard" ? "CELEBRATE CAREFUL, CONSISTENT SOLVES" : "A QUIETER KIND OF COMPETITION"}</div>
+        <h1>{activeView === "daily" ? <>One puzzle,<br/><em>every day.</em></> : activeView === "community" ? <>Find your next<br/><em>favourite grid.</em></> : activeView === "select" ? <>Choose your<br/><em>next challenge.</em></> : activeView === "learn" ? <>Think clearly,<br/><em>solve calmly.</em></> : activeView === "leaderboard" ? <>The best solves<br/><em>rise to the top.</em></> : <>Make room for<br/><em>one more</em> thought.</>}</h1>
+        <p>{activeView === "daily" ? "A fresh challenge, refreshed at midnight UTC." : activeView === "community" ? "Discover puzzles made by the Sudoku Studio community." : activeView === "select" ? "Fresh grids, four difficulty levels, and puzzles from the community." : activeView === "learn" ? "Learn the patterns behind every satisfying placement." : activeView === "leaderboard" ? "Your best time at each level earns its place here." : "Find your rhythm, one square at a time."}</p>
       </div>
       <div className="hero-stamp"><span>THE DAILY<br/>RITUAL</span><div className="stamp-grid">{Array.from({length:9},(_,i)=><i key={i} className={i===4||i===0||i===8?"filled":""}/>)}</div></div>
     </section>
@@ -782,6 +812,16 @@ export default function App() {
         <p>Your daily grid is generated from the date, so everyone opening the challenge today receives the same puzzle.</p>
       </aside>
     </section>}
+
+    {activeView === "select" && <PuzzleSelectView
+      communityPuzzles={communityPuzzles}
+      onChooseDifficulty={(level) => newGame(level)}
+      onStartDaily={() => setActiveView("daily")}
+      onPlayCommunity={playCommunityPuzzle}
+      onOpenCommunity={() => setActiveView("community")}
+    />}
+    {activeView === "learn" && <LearnView/>}
+    {activeView === "leaderboard" && <LeaderboardView signedInName={authUser?.name}/>}
 
     {activeView === "community" && <section className="community-view">
       <div className="community-heading">
@@ -955,7 +995,7 @@ export default function App() {
     </div>}
     {confirmation && <div className="confirm-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmation(null); }}><section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><div className="confirm-icon">{confirmation.kind === "restart" ? <RotateCcw size={19}/> : <Sparkles size={19}/>}</div><span className="section-kicker">ONE MOMENT</span><h3 id="confirm-title">{confirmation.kind === "restart" ? "Restart this puzzle?" : "Start a new puzzle?"}</h3><p>{confirmation.kind === "restart" ? "Your entries, notes and timer will be cleared. The original puzzle will stay the same." : `Your current progress will be replaced by a fresh ${confirmation.level} puzzle.`}</p><div className="confirm-actions"><button className="confirm-cancel" onClick={() => setConfirmation(null)}>Cancel</button><button className="confirm-accept" onClick={() => { if (confirmation.kind === "restart") resetGame(); else newGame(confirmation.level); setConfirmation(null); }}>Confirm</button></div></section></div>}
     {showSettings && <div className="settings-popover"><div><b>Game preferences</b><button onClick={() => setShowSettings(false)} aria-label="Close settings"><X size={15}/></button></div><label><input type="checkbox" checked={showMistakes} onChange={(e)=>setShowMistakes(e.target.checked)}/> Highlight conflicts</label><p>More settings and custom themes will arrive in the customization phase.</p></div>}
-    {complete && activeView !== "community" && <div className="completion-toast"><span className="completion-icon"><Trophy size={20}/></span><div><b>Puzzle complete!</b><span>You finished in {formatTime(seconds)}.</span></div><button onClick={() => setConfirmation({ kind: "new", level: difficulty })}>Play again</button></div>}
+    {complete && (activeView === "play" || (activeView === "daily" && dailyStarted)) && <div className="completion-toast"><span className="completion-icon"><Trophy size={20}/></span><div><b>Puzzle complete!</b><span>You finished in {formatTime(seconds)}.</span></div><button onClick={() => setConfirmation({ kind: "new", level: difficulty })}>Play again</button></div>}
     <footer><span>© 2026 SUDOKU STUDIO</span><span>Made for the love of a good puzzle.</span><span>PHASE 01 · THE FOUNDATIONS</span></footer>
   </main>;
 }
