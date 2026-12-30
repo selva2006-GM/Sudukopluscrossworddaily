@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2, Grid3X3 } from "lucide-react";
+import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2, Grid3X3, UserRound, Mail, Lock, LogOut } from "lucide-react";
 import { cloneGrid, createEmptyGrid, countSolutions, generatePuzzle, getConflicts, isComplete, solveGrid, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
 import { scanSudoku } from "./services/ocr";
 
 type Notes = Record<string, number[]>;
 type Snapshot = { grid: Grid; notes: Notes };
 type AppView = "play" | "daily" | "community";
+type AuthUser = { id: string; name: string; email: string };
+type AuthMode = "login" | "register";
 type CommunityPuzzle = {
   id: string | number;
   title: string;
@@ -115,12 +117,20 @@ export default function App() {
   const [currentTitle, setCurrentTitle] = useState("Easy puzzle");
   const dailyDateKey = useMemo(() => getDailyDateKey(), []);
   const dailyPuzzle = useMemo(() => generatePuzzle("medium", dailyDateKey), [dailyDateKey]);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [authName, setAuthName] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
   const [communityPuzzles, setCommunityPuzzles] = useState<CommunityPuzzle[]>([]);
   const [communityLoading, setCommunityLoading] = useState(false);
   const [communityError, setCommunityError] = useState("");
   const [communityNotice, setCommunityNotice] = useState("");
   const [publishTitle, setPublishTitle] = useState("");
-  const [publishAuthor, setPublishAuthor] = useState("Guest");
   const [publishDifficulty, setPublishDifficulty] = useState<Difficulty>("easy");
   const [publishing, setPublishing] = useState(false);
   const [communitySearch, setCommunitySearch] = useState("");
@@ -157,6 +167,23 @@ export default function App() {
     ).length, 0),
     [customGrid, ocrConfidence]
   );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`${API_BASE_URL}/api/auth/me`, { credentials: "include", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const payload = await response.json() as { user?: AuthUser | null };
+        if (!controller.signal.aborted) setAuthUser(payload.user ?? null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAuthUser(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAuthLoading(false);
+      });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (paused || complete || activeView === "community" || (activeView === "daily" && !dailyStarted)) return;
@@ -445,8 +472,62 @@ export default function App() {
     }
   }
 
+  function openAuth(mode: AuthMode = "login") {
+    setAuthMode(mode);
+    setAuthError("");
+    setAuthPassword("");
+    setAuthOpen(true);
+  }
+
+  async function submitAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (authBusy) return;
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/auth/${authMode === "register" ? "register" : "login"}`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(authMode === "register"
+          ? { name: authName.trim(), email: authEmail.trim(), password: authPassword }
+          : { email: authEmail.trim(), password: authPassword }),
+      });
+      const payload = await response.json() as { user?: AuthUser; error?: string };
+      if (!response.ok || !payload.user) throw new Error(payload.error || "Could not authenticate your account.");
+      setAuthUser(payload.user);
+      setAuthOpen(false);
+      setAuthPassword("");
+      setAuthError("");
+      setMessage(authMode === "register" ? "Your Sudoku Studio account is ready." : "Welcome back to Sudoku Studio.");
+      setCommunityNotice(authMode === "register" ? `Welcome, ${payload.user.name}. You can now publish puzzles.` : `Signed in as ${payload.user.name}.`);
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Could not sign in. Check the API connection.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function signOut() {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/auth/logout`, { method: "POST", credentials: "include" });
+      if (!response.ok) throw new Error("Could not sign out. Please try again.");
+      setAuthUser(null);
+      setAuthOpen(false);
+      setMessage("You have signed out. Enjoy your next puzzle.");
+      setCommunityNotice("You are signed out. You can still play and browse the library.");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Could not sign out.");
+    }
+  }
+
   async function publishPuzzle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!authUser) {
+      openAuth("login");
+      setAuthError("Sign in to share your puzzle with the community.");
+      return;
+    }
     if (publishTitle.trim().length < 3 || publishing) return;
 
     const checked = inspectCustomPuzzle();
@@ -464,10 +545,10 @@ export default function App() {
     try {
       const response = await fetch(`${API_BASE_URL}/api/community/puzzles`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: publishTitle.trim(),
-          author: publishAuthor.trim() || "Guest",
           difficulty: publishDifficulty,
           puzzle: customGrid,
           solution: checked.solution,
@@ -527,7 +608,11 @@ export default function App() {
         </button>
         {musicOn && <label className="music-volume" title="Music volume"><Volume2 size={13}/><input aria-label="Music volume" type="range" min="0" max="1" step="0.01" value={musicVolume} onChange={(event) => setMusicVolume(Number(event.target.value))}/></label>}
         <button className="icon-button settings-button" onClick={() => setShowSettings((v) => !v)} aria-label="Settings"><Settings2 size={18}/></button>
-        <button className="profile-chip" onClick={() => setMessage("Profiles arrive in Phase 2.")}><span className="avatar">S</span><span>Guest</span><ChevronDown size={14}/></button>
+        <button className="profile-chip" onClick={() => openAuth("login")} aria-label={authUser ? "Open your account" : "Sign in or create an account"}>
+          <span className="avatar">{authUser ? authUser.name.slice(0, 1).toUpperCase() : "G"}</span>
+          <span>{authLoading ? "…" : authUser?.name ?? "Guest"}</span>
+          <ChevronDown size={14}/>
+        </button>
       </div>
     </header>
 
@@ -672,10 +757,10 @@ export default function App() {
 
           <div className="custom-share-fields">
             <label>Puzzle title<input value={publishTitle} onChange={(event) => setPublishTitle(event.target.value)} minLength={3} maxLength={60} placeholder="e.g. A quiet Sunday" required/></label>
-            <label>Display name<input value={publishAuthor} onChange={(event) => setPublishAuthor(event.target.value)} minLength={2} maxLength={32} placeholder="Guest"/></label>
             <label>Difficulty<select value={publishDifficulty} onChange={(event) => setPublishDifficulty(event.target.value as Difficulty)}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select></label>
           </div>
-          <button className="new-game-button publish-button" type="submit" disabled={publishing || publishTitle.trim().length < 3 || customClueCount === 0 || customConflicts.size > 0}>{publishing ? "Publishing…" : <><Sparkles size={15}/> Check and share puzzle</>}</button>
+          {!authUser && <div className="auth-required-note"><UserRound size={16}/><span>Sign in to publish puzzles. Browsing and playing are always open.</span><button type="button" onClick={() => openAuth("login")}>Sign in</button></div>}
+          <button className="new-game-button publish-button" type={authUser ? "submit" : "button"} onClick={!authUser ? () => openAuth("register") : undefined} disabled={authUser ? (publishing || publishTitle.trim().length < 3 || customClueCount === 0 || customConflicts.size > 0) : false}>{publishing ? "Publishing…" : authUser ? <><Sparkles size={15}/> Check and share puzzle</> : <><UserRound size={15}/> Create account to share</>}</button>
           <p className="publish-note">Only puzzles with exactly one valid solution can be shared. OCR results remain editable so you can correct recognition mistakes before publishing.</p>
         </form>
         <div className="library-panel">
@@ -703,6 +788,38 @@ export default function App() {
     </section>}
 
     {((activeView === "play") || (activeView === "daily" && dailyStarted)) && <section className="bottom-strip"><div className="quote"><span className="quote-mark">“</span><span>{message}</span></div><div className="stats"><div><Flame size={16}/><span><b>{mistakes}</b><small>mistakes</small></span></div><div><Trophy size={16}/><span><b>{history.length}</b><small>moves undone</small></span></div><div><Check size={16}/><span><b>{complete?"Complete":"In progress"}</b><small>your status</small></span></div></div></section>}
+    {authOpen && <div className="confirm-backdrop auth-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setAuthOpen(false); }}>
+      <section className="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+        <div className="auth-dialog-top">
+          <div className="confirm-icon"><UserRound size={19}/></div>
+          <button type="button" className="auth-close" onClick={() => setAuthOpen(false)} aria-label="Close account dialog"><X size={17}/></button>
+        </div>
+        {authUser ? <>
+          <span className="section-kicker">YOUR SUDOKU STUDIO ACCOUNT</span>
+          <h3 id="auth-title">Good to see you, {authUser.name}.</h3>
+          <p>Your account lets you publish puzzles and keep your community identity.</p>
+          <div className="auth-account-email"><Mail size={15}/><span>{authUser.email}</span></div>
+          {authError && <p className="auth-error">{authError}</p>}
+          <button type="button" className="auth-submit auth-signout" onClick={() => void signOut()}><LogOut size={15}/> Sign out</button>
+        </> : <>
+          <span className="section-kicker">A PLACE FOR YOUR PUZZLES</span>
+          <h3 id="auth-title">{authMode === "register" ? "Create your account." : "Welcome back."}</h3>
+          <p>{authMode === "register" ? "Join the community, share your own grids, and keep your name with every puzzle." : "Sign in to publish puzzles and make the community library yours, too."}</p>
+          <div className="auth-mode-tabs" role="tablist" aria-label="Account action">
+            <button type="button" role="tab" aria-selected={authMode === "login"} className={authMode === "login" ? "active" : ""} onClick={() => { setAuthMode("login"); setAuthError(""); }}>Sign in</button>
+            <button type="button" role="tab" aria-selected={authMode === "register"} className={authMode === "register" ? "active" : ""} onClick={() => { setAuthMode("register"); setAuthError(""); }}>Create account</button>
+          </div>
+          <form className="auth-form" onSubmit={submitAuth}>
+            {authMode === "register" && <label><span>Your name</span><div><UserRound size={15}/><input autoComplete="name" value={authName} onChange={(event) => setAuthName(event.target.value)} minLength={2} maxLength={32} placeholder="e.g. Selva" required/></div></label>}
+            <label><span>Email address</span><div><Mail size={15}/><input type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} maxLength={255} placeholder="you@example.com" required/></div></label>
+            <label><span>Password</span><div><Lock size={15}/><input type="password" autoComplete={authMode === "register" ? "new-password" : "current-password"} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} minLength={authMode === "register" ? 8 : 1} maxLength={128} placeholder={authMode === "register" ? "At least 8 characters" : "Your password"} required/></div></label>
+            {authError && <p className="auth-error" role="alert">{authError}</p>}
+            <button type="submit" className="auth-submit" disabled={authBusy}>{authBusy ? "Please wait…" : authMode === "register" ? "Create account" : "Sign in"}</button>
+          </form>
+          <p className="auth-footnote">You can keep playing and browsing Community without an account.</p>
+        </>}
+      </section>
+    </div>}
     {confirmation && <div className="confirm-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmation(null); }}><section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><div className="confirm-icon">{confirmation.kind === "restart" ? <RotateCcw size={19}/> : <Sparkles size={19}/>}</div><span className="section-kicker">ONE MOMENT</span><h3 id="confirm-title">{confirmation.kind === "restart" ? "Restart this puzzle?" : "Start a new puzzle?"}</h3><p>{confirmation.kind === "restart" ? "Your entries, notes and timer will be cleared. The original puzzle will stay the same." : `Your current progress will be replaced by a fresh ${confirmation.level} puzzle.`}</p><div className="confirm-actions"><button className="confirm-cancel" onClick={() => setConfirmation(null)}>Cancel</button><button className="confirm-accept" onClick={() => { if (confirmation.kind === "restart") resetGame(); else newGame(confirmation.level); setConfirmation(null); }}>Confirm</button></div></section></div>}
     {showSettings && <div className="settings-popover"><div><b>Game preferences</b><button onClick={() => setShowSettings(false)} aria-label="Close settings"><X size={15}/></button></div><label><input type="checkbox" checked={showMistakes} onChange={(e)=>setShowMistakes(e.target.checked)}/> Highlight conflicts</label><p>More settings and custom themes will arrive in the customization phase.</p></div>}
     {complete && activeView !== "community" && <div className="completion-toast"><span className="completion-icon"><Trophy size={20}/></span><div><b>Puzzle complete!</b><span>You finished in {formatTime(seconds)}.</span></div><button onClick={() => setConfirmation({ kind: "new", level: difficulty })}>Play again</button></div>}
