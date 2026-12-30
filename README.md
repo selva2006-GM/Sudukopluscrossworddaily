@@ -17,6 +17,7 @@ A community-driven Sudoku platform with a date-seeded Daily Challenge and a publ
    cp apps/api/.env.example apps/api/.env
    ```
    Edit `apps/api/.env` and set `DATABASE_URL` to the pooled connection string from your Neon project.
+   To enable email verification and password recovery, also set `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `APP_URL`.
 3. Start the web app and API:
    ```bash
    npm run dev
@@ -33,14 +34,24 @@ API variables belong in `apps/api/.env`:
 - `DATABASE_URL`: Neon pooled PostgreSQL connection string. Keep this secret; never add it to the frontend or commit it.
 - `PORT`: API port (defaults to 4000).
 - `CLIENT_ORIGIN`: allowed web origin (defaults to http://localhost:5173).
+- `RESEND_API_KEY`: Resend Sending access API key used only by the API server.
+- `RESEND_FROM_EMAIL`: sender address on a domain verified in Resend, e.g. `Sudoku Studio <auth@example.com>`.
+- `APP_URL`: absolute URL of the web app; verification and password-reset links return here (defaults to http://localhost:5173).
 
 For deployment, configure `DATABASE_URL` and `CLIENT_ORIGIN` in the API host's environment settings. Set `VITE_API_URL` to the deployed API origin in the web build environment.
 
+## Accounts and email
+- Register and sign in with an email address and password.
+- Email verification is required before login and Community publishing.
+- Password reset links are single-use and expire after one hour; verification links expire after 24 hours.
+- Passwords are hashed with Node.js scrypt. Session tokens and action tokens are stored as SHA-256 hashes in Neon.
+- Resend sends verification and password-reset emails. Use a Resend Sending access API key and a sender address on a domain verified in Resend.
+- Guests can still play and browse the Community library; a verified account is required to publish a puzzle.
+
 ## Phase 2 features
 - Daily Challenge: all players receive the same medium puzzle for the same UTC calendar date.
-- Community library: publish uniquely-solvable generated puzzles, browse public submissions, play a shared grid, and count launches.
+- Community library: browse public submissions, play a shared grid, and count launches.
 - The API validates the solution and verifies that each published puzzle has exactly one solution before saving it.
-- Community publishing is currently public and does not require accounts. Authentication, moderation, and owner controls should be added before opening it to a wider audience.
 
 ## Useful commands
 ```bash
