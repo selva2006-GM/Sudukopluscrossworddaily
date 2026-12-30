@@ -37,6 +37,7 @@ API variables belong in `apps/api/.env`:
 - `RESEND_API_KEY`: Resend Sending access API key used only by the API server.
 - `RESEND_FROM_EMAIL`: sender address on a domain verified in Resend, e.g. `Sudoku Studio <auth@example.com>`.
 - `APP_URL`: absolute URL of the web app; verification and password-reset links return here (defaults to http://localhost:5173).
+- `COOKIE_SAME_SITE`: `lax` for local or same-site deployments; set to `none` only when the frontend/API are cross-site and both are served over HTTPS.
 
 For deployment, configure `DATABASE_URL` and `CLIENT_ORIGIN` in the API host's environment settings. Set `VITE_API_URL` to the deployed API origin in the web build environment.
 
