@@ -7,7 +7,7 @@ type Notes = Record<string, number[]>;
 type Snapshot = { grid: Grid; notes: Notes };
 type AppView = "play" | "daily" | "community";
 type AuthUser = { id: string; name: string; email: string };
-type AuthMode = "login" | "register";
+type AuthMode = "login" | "register" | "verify" | "forgot" | "reset";
 type CommunityPuzzle = {
   id: string | number;
   title: string;
@@ -124,8 +124,11 @@ export default function App() {
   const [authName, setAuthName] = useState("");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
+  const [authConfirmPassword, setAuthConfirmPassword] = useState("");
+  const [authResetToken, setAuthResetToken] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
   const [communityPuzzles, setCommunityPuzzles] = useState<CommunityPuzzle[]>([]);
   const [communityLoading, setCommunityLoading] = useState(false);
   const [communityError, setCommunityError] = useState("");
@@ -167,6 +170,43 @@ export default function App() {
     ).length, 0),
     [customGrid, ocrConfidence]
   );
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const verificationToken = params.get("verifyToken");
+    const passwordToken = params.get("resetToken");
+
+    if (verificationToken) {
+      params.delete("verifyToken");
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}${window.location.hash}`;
+      window.history.replaceState({}, "", nextUrl);
+      setAuthOpen(true);
+      setAuthMode("login");
+      setAuthNotice("Verifying your email address…");
+      void fetch(`${API_BASE_URL}/api/auth/verify-email`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: verificationToken }),
+      }).then(async (response) => {
+        const payload = await response.json() as { message?: string; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Could not verify your email.");
+        setAuthMode("login");
+        setAuthNotice(payload.message || "Email verified. You can now sign in.");
+      }).catch((error: unknown) => {
+        setAuthMode("login");
+        setAuthError(error instanceof Error ? error.message : "Could not verify your email.");
+        setAuthNotice("");
+      });
+    } else if (passwordToken) {
+      params.delete("resetToken");
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}${window.location.hash}`;
+      window.history.replaceState({}, "", nextUrl);
+      setAuthResetToken(passwordToken);
+      setAuthMode("reset");
+      setAuthOpen(true);
+      setAuthNotice("Choose a new password for your account.");
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -475,7 +515,9 @@ export default function App() {
   function openAuth(mode: AuthMode = "login") {
     setAuthMode(mode);
     setAuthError("");
+    setAuthNotice("");
     setAuthPassword("");
+    setAuthConfirmPassword("");
     setAuthOpen(true);
   }
 
@@ -485,24 +527,94 @@ export default function App() {
     setAuthBusy(true);
     setAuthError("");
     try {
-      const response = await fetch(`${API_BASE_URL}/api/auth/${authMode === "register" ? "register" : "login"}`, {
+      if (authMode === "verify") {
+        const response = await fetch(`${API_BASE_URL}/api/auth/verification/resend`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: authEmail.trim() }),
+        });
+        const payload = await response.json() as { message?: string; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Could not resend the verification email.");
+        setAuthNotice(payload.message || "Check your inbox for a verification link.");
+        return;
+      }
+
+      if (authMode === "forgot") {
+        const response = await fetch(`${API_BASE_URL}/api/auth/password/forgot`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: authEmail.trim() }),
+        });
+        const payload = await response.json() as { message?: string; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Could not request a password reset.");
+        setAuthNotice(payload.message || "If a verified account exists, a reset link will be sent.");
+        return;
+      }
+
+      if (authMode === "reset") {
+        if (authPassword !== authConfirmPassword) {
+          setAuthError("The passwords do not match.");
+          return;
+        }
+        const response = await fetch(`${API_BASE_URL}/api/auth/password/reset`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: authResetToken, password: authPassword }),
+        });
+        const payload = await response.json() as { message?: string; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Could not reset your password.");
+        setAuthMode("login");
+        setAuthPassword("");
+        setAuthConfirmPassword("");
+        setAuthResetToken("");
+        setAuthNotice(payload.message || "Password updated. Sign in with your new password.");
+        return;
+      }
+
+      const isRegister = authMode === "register";
+      const response = await fetch(`${API_BASE_URL}/api/auth/${isRegister ? "register" : "login"}`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(authMode === "register"
+        body: JSON.stringify(isRegister
           ? { name: authName.trim(), email: authEmail.trim(), password: authPassword }
           : { email: authEmail.trim(), password: authPassword }),
       });
-      const payload = await response.json() as { user?: AuthUser; error?: string };
-      if (!response.ok || !payload.user) throw new Error(payload.error || "Could not authenticate your account.");
+      const payload = await response.json() as {
+        user?: AuthUser;
+        error?: string;
+        code?: string;
+        message?: string;
+        emailSent?: boolean;
+      };
+
+      if (isRegister && response.ok) {
+        setAuthMode("verify");
+        setAuthPassword("");
+        setAuthNotice(payload.message || "Your account was created. Check your inbox for the verification link.");
+        return;
+      }
+
+      if (!response.ok || !payload.user) {
+        if (payload.code === "EMAIL_NOT_VERIFIED") {
+          setAuthMode("verify");
+          setAuthNotice("Your email is not verified yet. Request a new verification link below.");
+          setAuthError("");
+          return;
+        }
+        throw new Error(payload.error || "Could not authenticate your account.");
+      }
+
       setAuthUser(payload.user);
       setAuthOpen(false);
       setAuthPassword("");
+      setAuthConfirmPassword("");
       setAuthError("");
-      setMessage(authMode === "register" ? "Your Sudoku Studio account is ready." : "Welcome back to Sudoku Studio.");
-      setCommunityNotice(authMode === "register" ? `Welcome, ${payload.user.name}. You can now publish puzzles.` : `Signed in as ${payload.user.name}.`);
+      setAuthNotice("");
+      setMessage("Welcome back to Sudoku Studio.");
+      setCommunityNotice(`Signed in as ${payload.user.name}.`);
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : "Could not sign in. Check the API connection.");
+      setAuthError(error instanceof Error ? error.message : "Could not complete that account action.");
     } finally {
       setAuthBusy(false);
     }
@@ -794,28 +906,49 @@ export default function App() {
           <div className="confirm-icon"><UserRound size={19}/></div>
           <button type="button" className="auth-close" onClick={() => setAuthOpen(false)} aria-label="Close account dialog"><X size={17}/></button>
         </div>
-        {authUser ? <>
+        {authUser && authMode !== "reset" ? <>
           <span className="section-kicker">YOUR SUDOKU STUDIO ACCOUNT</span>
           <h3 id="auth-title">Good to see you, {authUser.name}.</h3>
           <p>Your account lets you publish puzzles and keep your community identity.</p>
           <div className="auth-account-email"><Mail size={15}/><span>{authUser.email}</span></div>
-          {authError && <p className="auth-error">{authError}</p>}
+          {authError && <p className="auth-error" role="alert">{authError}</p>}
           <button type="button" className="auth-submit auth-signout" onClick={() => void signOut()}><LogOut size={15}/> Sign out</button>
         </> : <>
           <span className="section-kicker">A PLACE FOR YOUR PUZZLES</span>
-          <h3 id="auth-title">{authMode === "register" ? "Create your account." : "Welcome back."}</h3>
-          <p>{authMode === "register" ? "Join the community, share your own grids, and keep your name with every puzzle." : "Sign in to publish puzzles and make the community library yours, too."}</p>
-          <div className="auth-mode-tabs" role="tablist" aria-label="Account action">
-            <button type="button" role="tab" aria-selected={authMode === "login"} className={authMode === "login" ? "active" : ""} onClick={() => { setAuthMode("login"); setAuthError(""); }}>Sign in</button>
-            <button type="button" role="tab" aria-selected={authMode === "register"} className={authMode === "register" ? "active" : ""} onClick={() => { setAuthMode("register"); setAuthError(""); }}>Create account</button>
-          </div>
+          <h3 id="auth-title">
+            {authMode === "register" ? "Create your account." :
+             authMode === "verify" ? "Check your inbox." :
+             authMode === "forgot" ? "Reset your password." :
+             authMode === "reset" ? "Choose a new password." : "Welcome back."}
+          </h3>
+          <p>
+            {authMode === "register" ? "Join the community, share your own grids, and keep your name with every puzzle." :
+             authMode === "verify" ? "Verify your email address before signing in. The link is valid for 24 hours." :
+             authMode === "forgot" ? "Enter the email address on your account. We will send a reset link if it is registered and verified." :
+             authMode === "reset" ? "Choose a new password with at least 8 characters. This reset link can only be used once." :
+             "Sign in to publish puzzles and make the community library yours, too."}
+          </p>
+          {(authMode === "login" || authMode === "register") && <div className="auth-mode-tabs" role="tablist" aria-label="Account action">
+            <button type="button" role="tab" aria-selected={authMode === "login"} className={authMode === "login" ? "active" : ""} onClick={() => { setAuthMode("login"); setAuthError(""); setAuthNotice(""); }}>Sign in</button>
+            <button type="button" role="tab" aria-selected={authMode === "register"} className={authMode === "register" ? "active" : ""} onClick={() => { setAuthMode("register"); setAuthError(""); setAuthNotice(""); }}>Create account</button>
+          </div>}
+          {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
           <form className="auth-form" onSubmit={submitAuth}>
             {authMode === "register" && <label><span>Your name</span><div><UserRound size={15}/><input autoComplete="name" value={authName} onChange={(event) => setAuthName(event.target.value)} minLength={2} maxLength={32} placeholder="e.g. Selva" required/></div></label>}
-            <label><span>Email address</span><div><Mail size={15}/><input type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} maxLength={255} placeholder="you@example.com" required/></div></label>
-            <label><span>Password</span><div><Lock size={15}/><input type="password" autoComplete={authMode === "register" ? "new-password" : "current-password"} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} minLength={authMode === "register" ? 8 : 1} maxLength={128} placeholder={authMode === "register" ? "At least 8 characters" : "Your password"} required/></div></label>
+            {(authMode !== "reset") && <label><span>Email address</span><div><Mail size={15}/><input type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} maxLength={255} placeholder="you@example.com" required readOnly={authMode === "verify" && Boolean(authEmail)}/></div></label>}
+            {(authMode === "login" || authMode === "register" || authMode === "reset") && <label><span>{authMode === "reset" ? "New password" : "Password"}</span><div><Lock size={15}/><input type="password" autoComplete={authMode === "register" || authMode === "reset" ? "new-password" : "current-password"} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} minLength={authMode === "register" || authMode === "reset" ? 8 : 1} maxLength={128} placeholder={authMode === "register" || authMode === "reset" ? "At least 8 characters" : "Your password"} required/></div></label>}
+            {authMode === "reset" && <label><span>Confirm new password</span><div><Lock size={15}/><input type="password" autoComplete="new-password" value={authConfirmPassword} onChange={(event) => setAuthConfirmPassword(event.target.value)} minLength={8} maxLength={128} placeholder="Enter the new password again" required/></div></label>}
             {authError && <p className="auth-error" role="alert">{authError}</p>}
-            <button type="submit" className="auth-submit" disabled={authBusy}>{authBusy ? "Please wait…" : authMode === "register" ? "Create account" : "Sign in"}</button>
+            <button type="submit" className="auth-submit" disabled={authBusy || (authMode === "reset" && !authResetToken)}>
+              {authBusy ? "Please wait…" :
+               authMode === "register" ? "Create account" :
+               authMode === "verify" ? "Resend verification email" :
+               authMode === "forgot" ? "Send password reset link" :
+               authMode === "reset" ? "Update password" : "Sign in"}
+            </button>
           </form>
+          {authMode === "login" && <button type="button" className="auth-text-link" onClick={() => { setAuthMode("forgot"); setAuthError(""); setAuthNotice(""); }}>Forgot password?</button>}
+          {(authMode === "verify" || authMode === "forgot" || authMode === "reset") && <button type="button" className="auth-text-link" onClick={() => { setAuthMode("login"); setAuthError(""); setAuthNotice(""); setAuthPassword(""); setAuthConfirmPassword(""); setAuthResetToken(""); }}>Back to sign in</button>}
           <p className="auth-footnote">You can keep playing and browsing Community without an account.</p>
         </>}
       </section>
