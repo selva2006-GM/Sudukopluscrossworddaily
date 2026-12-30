@@ -81,7 +81,7 @@ function derivePassword(password: string, salt: Buffer): Promise<Buffer> {
 async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
   const derived = await derivePassword(password, salt);
-  return `scrypt$16384$8$1${salt.toString("hex")}${derived.toString("hex")}`;
+  return ["scrypt", "16384", "8", "1", salt.toString("hex"), derived.toString("hex")].join("$");
 }
 
 async function verifyPassword(password: string, encoded: string): Promise<boolean> {
