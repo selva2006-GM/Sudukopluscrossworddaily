@@ -54,6 +54,16 @@ For deployment, configure `DATABASE_URL` and `CLIENT_ORIGIN` in the API host's e
 - Community library: browse public submissions, play a shared grid, and count launches.
 - The API validates the solution and verifies that each published puzzle has exactly one solution before saving it.
 
+## Phase 3 features
+- Puzzle selection: start a generated Easy, Medium, Hard, or Expert puzzle, open the Daily Challenge, or launch a puzzle from the Community library.
+- Learning studio: guided lessons covering Sudoku rules, naked singles, hidden singles, pencil marks, and a short knowledge check.
+- Leaderboard: completed solves from signed-in, email-verified accounts are saved in Neon. The public board displays each player's best submitted time per difficulty, with fewer mistakes used as the tie-breaker.
+- Leaderboard results are intended for friendly progress tracking. Solve times and mistake counts are submitted by the browser and are not a tamper-proof competitive ranking system.
+
+API routes:
+- `GET /api/leaderboard` — public leaderboard; accepts an optional `difficulty` filter.
+- `POST /api/leaderboard/scores` — save a completed result for the signed-in account.
+
 ## Useful commands
 ```bash
 npm run typecheck
