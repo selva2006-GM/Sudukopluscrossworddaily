@@ -62,8 +62,155 @@ const loginSchema = z.object({
 });
 
 type AuthUser = { id: string; name: string; email: string };
+type EmailIdentity = { id: string | number; name: string; email: string };
 const SESSION_COOKIE = "sudoku_session";
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+const APP_URL = (process.env.APP_URL ?? "http://localhost:5173").replace(/\\/$/, "");
+const EMAIL_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character] ?? character);
+}
+
+async function sendResendEmail(input: { to: string; subject: string; html: string; text: string; idempotencyKey: string }): Promise<void> {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.RESEND_FROM_EMAIL;
+  if (!apiKey || !from) throw new Error("RESEND_NOT_CONFIGURED");
+
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": input.idempotencyKey,
+    },
+    body: JSON.stringify({
+      from,
+      to: [input.to],
+      subject: input.subject,
+      html: input.html,
+      text: input.text,
+    }),
+  });
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`RESEND_REQUEST_FAILED_${response.status}: ${detail.slice(0, 500)}`);
+  }
+}
+
+function actionEmailHtml(title: string, greeting: string, description: string, actionUrl: string, buttonLabel: string, expiry: string): string {
+  return `<!doctype html><html><body style="margin:0;padding:32px 12px;background:#f7f4ed;font-family:Arial,sans-serif;color:#292820">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#fffefa;border:1px solid #e5e0d5;border-radius:10px">
+        <tr><td style="padding:32px">
+          <p style="margin:0 0 20px;color:#a75d2d;font-size:12px;font-weight:bold;letter-spacing:2px">SUDOKU STUDIO</p>
+          <h1 style="margin:0 0 12px;font-family:Georgia,serif;font-size:28px;font-weight:normal">${title}</h1>
+          <p style="font-size:15px;line-height:1.6">${greeting}</p>
+          <p style="font-size:14px;line-height:1.7;color:#696357">${description}</p>
+          <p style="margin:26px 0"><a href="${actionUrl}" style="display:inline-block;padding:13px 19px;border-radius:5px;background:#292820;color:#fffefa;text-decoration:none;font-size:14px">${buttonLabel}</a></p>
+          <p style="font-size:12px;line-height:1.6;color:#898579">This link expires in ${expiry}. If you did not request this, you can safely ignore this email.</p>
+          <p style="margin-top:24px;padding-top:18px;border-top:1px solid #e5e0d5;font-size:11px;line-height:1.6;color:#9a9488">If the button does not work, copy this link into your browser:<br><span style="word-break:break-all">${actionUrl}</span></p>
+        </td></tr>
+      </table>
+    </td></tr></table>
+  </body></html>`;
+}
+
+async function issueEmailVerification(user: EmailIdentity, enforceCooldown: boolean): Promise<boolean> {
+  if (enforceCooldown) {
+    const claimed = await pool!.query(
+      `UPDATE auth_users SET email_verification_sent_at = NOW()
+       WHERE id = $1 AND email_verified_at IS NULL
+         AND (email_verification_sent_at IS NULL OR email_verification_sent_at < NOW() - INTERVAL '1 minute')
+       RETURNING id`,
+      [user.id],
+    );
+    if (!claimed.rowCount) return false;
+  }
+
+  const token = randomBytes(32).toString("hex");
+  const tokenHash = hashSessionToken(token);
+  await pool!.query("DELETE FROM auth_verification_tokens WHERE user_id = $1", [user.id]);
+  await pool!.query(
+    `INSERT INTO auth_verification_tokens (token_hash, user_id, expires_at)
+     VALUES ($1, $2, NOW() + INTERVAL '24 hours')`,
+    [tokenHash, user.id],
+  );
+
+  const link = `${APP_URL}/?verifyToken=${token}`;
+  try {
+    await sendResendEmail({
+      to: user.email,
+      subject: "Verify your Sudoku Studio email",
+      html: actionEmailHtml(
+        "Verify your email.",
+        `Hello ${escapeHtml(user.name)},`,
+        "Confirm your email address to finish creating your Sudoku Studio account.",
+        link,
+        "Verify email address",
+        "24 hours",
+      ),
+      text: `Hello ${user.name}, verify your Sudoku Studio email by opening: ${link} This link expires in 24 hours.`,
+      idempotencyKey: `verify-email-${tokenHash}`,
+    });
+    if (!enforceCooldown) {
+      await pool!.query("UPDATE auth_users SET email_verification_sent_at = NOW() WHERE id = $1", [user.id]);
+    }
+    return true;
+  } catch (error) {
+    await pool!.query("DELETE FROM auth_verification_tokens WHERE token_hash = $1", [tokenHash]).catch(() => undefined);
+    if (enforceCooldown) {
+      await pool!.query("UPDATE auth_users SET email_verification_sent_at = NULL WHERE id = $1", [user.id]).catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+async function issuePasswordReset(user: EmailIdentity): Promise<boolean> {
+  const claimed = await pool!.query(
+    `UPDATE auth_users SET password_reset_sent_at = NOW()
+     WHERE id = $1 AND email_verified_at IS NOT NULL
+       AND (password_reset_sent_at IS NULL OR password_reset_sent_at < NOW() - INTERVAL '1 minute')
+     RETURNING id`,
+    [user.id],
+  );
+  if (!claimed.rowCount) return false;
+
+  const token = randomBytes(32).toString("hex");
+  const tokenHash = hashSessionToken(token);
+  await pool!.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [user.id]);
+  await pool!.query(
+    `INSERT INTO password_reset_tokens (token_hash, user_id, expires_at)
+     VALUES ($1, $2, NOW() + INTERVAL '1 hour')`,
+    [tokenHash, user.id],
+  );
+
+  const link = `${APP_URL}/?resetToken=${token}`;
+  try {
+    await sendResendEmail({
+      to: user.email,
+      subject: "Reset your Sudoku Studio password",
+      html: actionEmailHtml(
+        "Reset your password.",
+        `Hello ${escapeHtml(user.name)},`,
+        "We received a request to reset the password for your Sudoku Studio account.",
+        link,
+        "Choose a new password",
+        "1 hour",
+      ),
+      text: `Hello ${user.name}, reset your Sudoku Studio password by opening: ${link} This link expires in 1 hour. If you did not request this, ignore this email.`,
+      idempotencyKey: `password-reset-${tokenHash}`,
+    });
+    return true;
+  } catch (error) {
+    await pool!.query("DELETE FROM password_reset_tokens WHERE token_hash = $1", [tokenHash]).catch(() => undefined);
+    await pool!.query("UPDATE auth_users SET password_reset_sent_at = NULL WHERE id = $1", [user.id]).catch(() => undefined);
+    throw error;
+  }
+}
 
 function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -132,7 +279,8 @@ async function getAuthenticatedUser(req: express.Request): Promise<AuthUser | nu
     `SELECT users.id, users.name, users.email
      FROM auth_sessions AS sessions
      INNER JOIN auth_users AS users ON users.id = sessions.user_id
-     WHERE sessions.token_hash = $1 AND sessions.expires_at > NOW()`,
+     WHERE sessions.token_hash = $1 AND sessions.expires_at > NOW()
+       AND users.email_verified_at IS NOT NULL`,
     [hashSessionToken(token)],
   );
   if (!result.rows[0]) return null;
@@ -182,10 +330,32 @@ async function ensureSchema(): Promise<void> {
         name VARCHAR(32) NOT NULL,
         email VARCHAR(255) NOT NULL,
         password_hash TEXT NOT NULL,
+        email_verified_at TIMESTAMPTZ,
+        email_verification_sent_at TIMESTAMPTZ,
+        password_reset_sent_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+      ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email_verification_sent_at TIMESTAMPTZ;
+      ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ;
       CREATE UNIQUE INDEX IF NOT EXISTS auth_users_email_unique_idx
         ON auth_users (LOWER(email));
+
+      CREATE TABLE IF NOT EXISTS auth_verification_tokens (
+        token_hash CHAR(64) PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS auth_verification_tokens_user_idx ON auth_verification_tokens(user_id);
+
+      CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        token_hash CHAR(64) PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS password_reset_tokens_user_idx ON password_reset_tokens(user_id);
 
       CREATE TABLE IF NOT EXISTS auth_sessions (
         token_hash CHAR(64) PRIMARY KEY,
@@ -330,8 +500,121 @@ app.get("/api/auth/me", async (req, res) => {
   }
 });
 
+app.post("/api/auth/verify-email", async (req, res) => {
+  if (!databaseRequired(res)) return;
+  await ensureSchema();
+  const token = typeof req.body?.token === "string" ? req.body.token : "";
+  if (!EMAIL_TOKEN_PATTERN.test(token)) return res.status(400).json({ error: "This verification link is invalid or incomplete." });
+
+  try {
+    const result = await pool!.query(
+      `WITH consumed AS (
+         DELETE FROM auth_verification_tokens
+         WHERE token_hash = $1 AND expires_at > NOW()
+         RETURNING user_id
+       )
+       UPDATE auth_users
+       SET email_verified_at = COALESCE(email_verified_at, NOW()),
+           email_verification_sent_at = NULL
+       FROM consumed
+       WHERE auth_users.id = consumed.user_id
+       RETURNING auth_users.id`,
+      [hashSessionToken(token)],
+    );
+    if (!result.rowCount) return res.status(400).json({ error: "This verification link has expired or has already been used. Request a new one." });
+    res.json({ ok: true, message: "Email verified. You can now sign in." });
+  } catch (error) {
+    console.error("Email verification failed:", error);
+    res.status(500).json({ error: "Could not verify this email address. Please try again." });
+  }
+});
+
+app.post("/api/auth/verification/resend", async (req, res) => {
+  if (!databaseRequired(res)) return;
+  if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
+    return res.status(503).json({ error: "Email delivery is not configured yet." });
+  }
+  const parsed = z.object({ email: z.string().trim().email().max(255).transform((value) => value.toLowerCase()) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Enter a valid email address." });
+
+  try {
+    await ensureSchema();
+    const result = await pool!.query(
+      "SELECT id, name, email, email_verified_at FROM auth_users WHERE LOWER(email) = $1 LIMIT 1",
+      [parsed.data.email],
+    );
+    const user = result.rows[0] as (EmailIdentity & { email_verified_at: Date | null }) | undefined;
+    if (user && !user.email_verified_at) {
+      await issueEmailVerification(user, true);
+    }
+    res.json({ message: "If this account needs verification, a new link will be sent when the request is allowed." });
+  } catch (error) {
+    console.error("Could not resend verification email:", error);
+    res.status(502).json({ error: "Could not send the verification email. Check the Resend configuration." });
+  }
+});
+
+app.post("/api/auth/password/forgot", async (req, res) => {
+  if (!databaseRequired(res)) return;
+  if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
+    return res.status(503).json({ error: "Email delivery is not configured yet." });
+  }
+  const parsed = z.object({ email: z.string().trim().email().max(255).transform((value) => value.toLowerCase()) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Enter a valid email address." });
+
+  try {
+    await ensureSchema();
+    const result = await pool!.query(
+      "SELECT id, name, email FROM auth_users WHERE LOWER(email) = $1 AND email_verified_at IS NOT NULL LIMIT 1",
+      [parsed.data.email],
+    );
+    const user = result.rows[0] as EmailIdentity | undefined;
+    if (user) await issuePasswordReset(user);
+    res.json({ message: "If a verified account exists for that email, a password reset link will be sent." });
+  } catch (error) {
+    console.error("Could not send password reset email:", error);
+    res.status(502).json({ error: "Could not send the reset email. Please try again later." });
+  }
+});
+
+app.post("/api/auth/password/reset", async (req, res) => {
+  if (!databaseRequired(res)) return;
+  const parsed = z.object({
+    token: z.string().regex(EMAIL_TOKEN_PATTERN),
+    password: z.string().min(8).max(128),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "The reset link or new password is invalid." });
+
+  try {
+    await ensureSchema();
+    const passwordHash = await hashPassword(parsed.data.password);
+    const result = await pool!.query(
+      `WITH consumed AS (
+         DELETE FROM password_reset_tokens
+         WHERE token_hash = $1 AND expires_at > NOW()
+         RETURNING user_id
+       )
+       UPDATE auth_users
+       SET password_hash = $2, password_reset_sent_at = NULL
+       FROM consumed
+       WHERE auth_users.id = consumed.user_id
+       RETURNING auth_users.id`,
+      [hashSessionToken(parsed.data.token), passwordHash],
+    );
+    if (!result.rowCount) return res.status(400).json({ error: "This reset link has expired or has already been used. Request another one." });
+    await pool!.query("DELETE FROM auth_sessions WHERE user_id = $1", [result.rows[0]!.id]);
+    res.json({ ok: true, message: "Password updated. Sign in with your new password." });
+  } catch (error) {
+    console.error("Password reset failed:", error);
+    res.status(500).json({ error: "Could not reset your password. Please try again." });
+  }
+});
+
 app.post("/api/auth/register", async (req, res) => {
   if (!databaseRequired(res)) return;
+  if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
+    return res.status(503).json({ error: "Email delivery is not configured. Add RESEND_API_KEY and RESEND_FROM_EMAIL to apps/api/.env." });
+  }
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Check your registration details." });
@@ -346,13 +629,23 @@ app.post("/api/auth/register", async (req, res) => {
        RETURNING id, name, email`,
       [parsed.data.name, parsed.data.email, passwordHash],
     );
-    const user = result.rows[0] as { id: string | number; name: string; email: string };
-    await createUserSession(String(user.id), res);
-    await pool!.query("DELETE FROM auth_sessions WHERE expires_at < NOW()");
-    res.status(201).json({ user: { id: String(user.id), name: user.name, email: user.email } });
+    const user = result.rows[0] as EmailIdentity;
+    try {
+      await issueEmailVerification(user, false);
+      res.status(201).json({
+        emailSent: true,
+        message: "Account created. Check your inbox for the verification link.",
+      });
+    } catch (emailError) {
+      console.error("Verification email could not be sent:", emailError);
+      res.status(201).json({
+        emailSent: false,
+        message: "Account created, but the verification email could not be sent. Check the email settings or try resending.",
+      });
+    }
   } catch (error) {
     if ((error as { code?: string }).code === "23505") {
-      return res.status(409).json({ error: "An account with this email already exists. Please sign in instead." });
+      return res.status(409).json({ error: "An account with this email already exists. Sign in or resend its verification email." });
     }
     console.error("Account registration failed:", error);
     res.status(500).json({ error: "Could not create your account. Please try again." });
@@ -369,12 +662,18 @@ app.post("/api/auth/login", async (req, res) => {
   try {
     await ensureSchema();
     const result = await pool!.query(
-      "SELECT id, name, email, password_hash FROM auth_users WHERE LOWER(email) = $1 LIMIT 1",
+      "SELECT id, name, email, password_hash, email_verified_at FROM auth_users WHERE LOWER(email) = $1 LIMIT 1",
       [parsed.data.email],
     );
-    const row = result.rows[0] as { id: string | number; name: string; email: string; password_hash: string } | undefined;
+    const row = result.rows[0] as { id: string | number; name: string; email: string; password_hash: string; email_verified_at: Date | null } | undefined;
     if (!row || !(await verifyPassword(parsed.data.password, row.password_hash))) {
       return res.status(401).json({ error: "Email or password is incorrect." });
+    }
+    if (!row.email_verified_at) {
+      return res.status(403).json({
+        code: "EMAIL_NOT_VERIFIED",
+        error: "Please verify your email address before signing in.",
+      });
     }
 
     await createUserSession(String(row.id), res);
