@@ -720,7 +720,7 @@ export default function App() {
         </button>
         {musicOn && <label className="music-volume" title="Music volume"><Volume2 size={13}/><input aria-label="Music volume" type="range" min="0" max="1" step="0.01" value={musicVolume} onChange={(event) => setMusicVolume(Number(event.target.value))}/></label>}
         <button className="icon-button settings-button" onClick={() => setShowSettings((v) => !v)} aria-label="Settings"><Settings2 size={18}/></button>
-        <button className="profile-chip" onClick={() => openAuth("login")} aria-label={authUser ? "Open your account" : "Sign in or create an account"}>
+        <button type="button" className="profile-chip" onPointerDown={(event) => { if (event.button === 0) openAuth("login"); }} onClick={() => openAuth("login")} aria-haspopup="dialog" aria-expanded={authOpen} aria-label={authUser ? "Open your account" : "Sign in or create an account"}>
           <span className="avatar">{authUser ? authUser.name.slice(0, 1).toUpperCase() : "G"}</span>
           <span>{authLoading ? "…" : authUser?.name ?? "Guest"}</span>
           <ChevronDown size={14}/>
