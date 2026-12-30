@@ -369,9 +369,9 @@ def read_digit(cell):
         enlarged, cutoff, 255, cv2.THRESH_BINARY_INV
     )[1]
 
-    # Ignore tiny specks and shading. In the supplied 900x900 board, printed
-    # digit components are larger than 7,600 px while empty-cell artifacts
-    # are below 5,000 px after this normalization.
+    # The supplied puzzle contains thin printed digits (especially 1s).
+    # After normalization, its smallest real glyph is about 2,700 px; use
+    # 2,200 px to retain those strokes while rejecting tiny background noise.
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         ink_mask, connectivity=8
     )
@@ -383,7 +383,7 @@ def read_digit(cell):
         key=lambda index: int(stats[index, cv2.CC_STAT_AREA])
     )
     area = int(stats[largest_label, cv2.CC_STAT_AREA])
-    if area < 5500:
+    if area < 2200:
         return 0, 0
 
     x = int(stats[largest_label, cv2.CC_STAT_LEFT])
@@ -431,6 +431,14 @@ def read_digit(cell):
         return 0, 0
 
     best_digit, best_confidence = max(candidates, key=lambda item: item[1])
+
+    # In this source font, the printed digit 1 has a narrow stem (width/height
+    # about 0.36–0.38), while printed 7s are much wider (about 0.64–0.67).
+    # Tesseract occasionally calls the narrow 1 a 7 because of its short serif.
+    glyph_aspect_ratio = glyph_width / max(glyph_height, 1)
+    if best_digit == 7 and glyph_aspect_ratio < 0.48:
+        best_digit = 1
+
     return best_digit, round(max(best_confidence, 0), 2)
 
 def recognize_sudoku(image):
@@ -475,7 +483,7 @@ async def handle_request_validation(request: Request, exc: RequestValidationErro
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.5", "detectors": ["perspective", "grid-lines", "line-projection"]}
+    return {"status": "ok", "service": "sudoku-ocr", "version": "0.4.6", "detectors": ["perspective", "grid-lines", "line-projection"]}
 
 
 @app.post("/ocr")
