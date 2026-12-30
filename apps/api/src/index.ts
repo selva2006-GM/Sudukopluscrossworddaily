@@ -65,7 +65,7 @@ type AuthUser = { id: string; name: string; email: string };
 type EmailIdentity = { id: string | number; name: string; email: string };
 const SESSION_COOKIE = "sudoku_session";
 const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_URL = (process.env.APP_URL ?? "http://localhost:5173").replace(/\\/$/, "");
+const APP_URL = (process.env.APP_URL ?? "http://localhost:5173").replace(/\/$/, "");
 const EMAIL_TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 
 function escapeHtml(value: string): string {
@@ -502,11 +502,11 @@ app.get("/api/auth/me", async (req, res) => {
 
 app.post("/api/auth/verify-email", async (req, res) => {
   if (!databaseRequired(res)) return;
-  await ensureSchema();
   const token = typeof req.body?.token === "string" ? req.body.token : "";
   if (!EMAIL_TOKEN_PATTERN.test(token)) return res.status(400).json({ error: "This verification link is invalid or incomplete." });
 
   try {
+    await ensureSchema();
     const result = await pool!.query(
       `WITH consumed AS (
          DELETE FROM auth_verification_tokens
