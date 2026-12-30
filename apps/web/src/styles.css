@@ -1046,3 +1046,28 @@ button:focus-visible, select:focus-visible, a:focus-visible {
   .auth-dialog { padding: 20px; }
   .auth-dialog h3 { font-size: 24px; }
 }
+
+
+.auth-notice {
+  margin: 14px 0;
+  padding: 10px 11px;
+  border: 1px solid #dbe4d4;
+  border-radius: 5px;
+  background: #f1f5ed;
+  color: #627457;
+  font-size: 10px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.auth-text-link {
+  display: block;
+  margin: 13px auto 0;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-dark);
+  font-size: 10px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.auth-text-link:hover { color: var(--ink); }
