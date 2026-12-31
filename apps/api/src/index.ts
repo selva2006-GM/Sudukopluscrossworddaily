@@ -1333,13 +1333,13 @@ async function settleMatchRatings(client: PoolClient, matchId: string, playerOne
 
   const updateRating = async (userId: string, before: number, after: number, outcome: string) => {
     await client.query(
-      \`UPDATE sudoku_match_ratings
+      `UPDATE sudoku_match_ratings
        SET rating=$2,
            wins=wins+CASE WHEN $3='win' THEN 1 ELSE 0 END,
            losses=losses+CASE WHEN $3='loss' THEN 1 ELSE 0 END,
            draws=draws+CASE WHEN $3='draw' THEN 1 ELSE 0 END,
            updated_at=NOW()
-       WHERE user_id=$1\`,
+       WHERE user_id=$1`,
       [userId, after, outcome],
     );
   };
@@ -1347,11 +1347,11 @@ async function settleMatchRatings(client: PoolClient, matchId: string, playerOne
   await updateRating(playerTwoId, beforeTwo, afterTwo, twoOutcome);
 
   await client.query(
-    \`UPDATE sudoku_match_results SET
+    `UPDATE sudoku_match_results SET
       rating_before=CASE WHEN user_id=$1 THEN $3 ELSE $4 END,
       rating_after=CASE WHEN user_id=$1 THEN $5 ELSE $6 END,
       rating_change=CASE WHEN user_id=$1 THEN $5-$3 ELSE $6-$4 END
-     WHERE match_id=$2\`,
+     WHERE match_id=$2`,
     [playerOneId, matchId, beforeOne, beforeTwo, afterOne, afterTwo],
   );
   await client.query(
@@ -1365,9 +1365,9 @@ async function resolveExpiredMatch(matchId: string): Promise<void> {
   try {
     await client.query("BEGIN");
     const found = await client.query(
-      \`SELECT id,player_one_id,player_two_id,winner_user_id,started_at,
+      `SELECT id,player_one_id,player_two_id,winner_user_id,started_at,
               time_limit_seconds,deadline_at,state
-       FROM sudoku_matches WHERE id=$1 FOR UPDATE\`,
+       FROM sudoku_matches WHERE id=$1 FOR UPDATE`,
       [matchId],
     );
     if (!found.rowCount) {
@@ -1403,16 +1403,16 @@ async function resolveExpiredMatch(matchId: string): Promise<void> {
     const seconds = Number(match.time_limit_seconds);
     if (winnerId === null) {
       await client.query(
-        \`INSERT INTO sudoku_match_results(match_id,user_id,elapsed_seconds,mistakes,outcome)
+        `INSERT INTO sudoku_match_results(match_id,user_id,elapsed_seconds,mistakes,outcome)
          VALUES ($1,$2,$4,0,'draw'),($1,$3,$4,0,'draw')
-         ON CONFLICT (match_id,user_id) DO NOTHING\`,
+         ON CONFLICT (match_id,user_id) DO NOTHING`,
         [matchId, oneId, twoId, seconds],
       );
     } else {
       const loserId = winnerId === oneId ? twoId : oneId;
       await client.query(
-        \`INSERT INTO sudoku_match_results(match_id,user_id,elapsed_seconds,mistakes,outcome)
-         VALUES ($1,$2,$3,0,'loss') ON CONFLICT (match_id,user_id) DO NOTHING\`,
+        `INSERT INTO sudoku_match_results(match_id,user_id,elapsed_seconds,mistakes,outcome)
+         VALUES ($1,$2,$3,0,'loss') ON CONFLICT (match_id,user_id) DO NOTHING`,
         [matchId, loserId, seconds],
       );
     }
