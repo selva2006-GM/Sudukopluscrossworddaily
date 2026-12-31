@@ -57,6 +57,7 @@ For deployment, configure `DATABASE_URL` and `CLIENT_ORIGIN` in the API host's e
 - Automatic category: every published grid is assigned a category from its clue count: Warm-up (40+), Beginner (34–39), Classic (29–33), Advanced (25–28), or Expert challenge (fewer than 25).
 - Duplicate protection: a SHA-256 fingerprint of the normalized 9×9 clue grid prevents the same puzzle from being published under a different title. Existing duplicate rows are consolidated during the schema upgrade.
 - Community engagement: signed-in verified accounts can like or unlike each puzzle. Each account can contribute one like and one counted solve per puzzle. Launches, distinct verified-account solves, and likes are displayed separately.
+- External sharing: every public Community puzzle has a Share action. Supported browsers open the native share sheet; otherwise the app copies a direct link. Opening the link loads that exact puzzle in Sudoku Studio.
 - Learning studio: the path begins with the row, column and 3×3 box rules, then gives a three-question interactive test. Passing all three unlocks lessons for naked singles, hidden singles, pencil marks, locked candidates, pairs, X-Wing, Swordfish and XY-Wing.
 
 ## Leaderboard scoring
