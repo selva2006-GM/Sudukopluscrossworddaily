@@ -55,6 +55,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [matchLoadError, setMatchLoadError] = useState("");
   const [grid, setGrid] = useState<Grid>([]);
   const [selected, setSelected] = useState<[number, number] | null>(null);
   const [mistakes, setMistakes] = useState(0);
@@ -86,6 +87,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
       setSelected(null);
     }
     setMatch(next);
+    setMatchLoadError("");
     setSeconds(Math.max(0, Math.floor((Date.now() - new Date(next.startedAt).getTime()) / 1000)));
     if (next.bothFinished) void refreshProfile().catch(() => undefined);
   }, [apiBaseUrl, refreshProfile]);
@@ -135,9 +137,9 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
 
   useEffect(() => {
     if (!user || !matchId) return;
-    void refreshMatch(matchId).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not load the match."));
+    void refreshMatch(matchId).catch((reason: unknown) => setMatchLoadError(reason instanceof Error ? reason.message : "Could not load the match."));
     const timer = window.setInterval(() => {
-      void refreshMatch(matchId).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Could not refresh the match."));
+      void refreshMatch(matchId).catch((reason: unknown) => setMatchLoadError(reason instanceof Error ? reason.message : "Could not refresh the match."));
     }, 1400);
     return () => window.clearInterval(timer);
   }, [user, matchId, refreshMatch]);
@@ -344,6 +346,8 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
         {match.bothFinished && <button type="button" className="match-primary match-next-button" onClick={() => void startNextMatch()}><Swords size={15}/> Back to matchmaking</button>}
       </aside>
     </div>}
-    {matchId && !match && <div className="match-panel match-loading"><LoaderCircle size={20}/> Preparing your shared Sudoku board…</div>}
+    {matchId && !match && (matchLoadError
+      ? <div className="match-panel match-loading match-load-failed"><p>{matchLoadError}</p><button type="button" className="match-secondary" onClick={() => void refreshMatch(matchId).catch((reason: unknown) => setMatchLoadError(reason instanceof Error ? reason.message : "Could not load the match."))}><RefreshCw size={14}/> Retry loading match</button></div>
+      : <div className="match-panel match-loading"><LoaderCircle size={20}/> Preparing your shared Sudoku board…</div>)}
   </section>;
 }
