@@ -249,9 +249,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (paused || complete) return;
+    if (complete) return;
     const timer = window.setInterval(() => {
-      setSeconds(currentActiveSeconds());
+      if (paused) {
+        const currentPaused = pausedSecondsRef.current
+          + (pausedStartedAtRef.current === null ? 0 : (Date.now() - pausedStartedAtRef.current) / 1000);
+        setPausedSeconds(Math.floor(currentPaused));
+      } else {
+        setSeconds(currentActiveSeconds());
+      }
     }, 500);
     return () => window.clearInterval(timer);
   }, [paused, complete]);
@@ -938,7 +944,7 @@ export default function App() {
       </div>
 
       <aside className="side-panel">
-        <div className="timer-card"><div className="timer-top"><span className="section-kicker">TIME ELAPSED</span><span className="live-indicator"><i/> IN SESSION</span></div><div className="timer-value">{formatTime(seconds)}<span>active</span></div><div className="timer-bottom"><span>{formatTime(seconds + pausedSeconds)} total · {pauseCount} pauses · {resumeCount} resumes</span><button className="text-button" onClick={togglePause}>{paused?<Play size={14}/>:<Pause size={14}/>} {paused?"Resume":"Pause"}</button></div></div>
+        <div className="timer-card"><div className="timer-top"><span className="section-kicker">TIME ELAPSED</span><span className={`live-indicator ${paused ? "is-paused" : ""}`}><i/> {paused ? "PAUSED" : "IN SESSION"}</span></div><div className="timer-value">{formatTime(seconds)}<span>active</span></div><div className="timer-bottom"><span>{formatTime(seconds + pausedSeconds)} total · {pauseCount} pauses · {resumeCount} resumes</span><button className="text-button" onClick={togglePause}>{paused?<Play size={14}/>:<Pause size={14}/>} {paused?"Resume":"Pause"}</button></div></div>
         <div className="progress-card"><div className="progress-heading"><span className="section-kicker">PUZZLE PROGRESS</span><b>{progress}%</b></div><div className="progress-track"><span style={{width:`${progress}%`}}/></div><div className="progress-meta"><span>{filled} of 81 filled</span><span>{81-filled} remaining</span></div></div>
         <div className="number-card"><div className="number-heading"><div><span className="section-kicker">YOUR NEXT MOVE</span><h3>Choose a number</h3></div><button className={`note-toggle ${noteMode?"active":""}`} onClick={() => setNoteMode((v) => !v)}><Pencil size={14}/> Notes</button></div><div className="number-pad">{Array.from({length:9},(_,i)=>i+1).map((n)=>{const count=grid.flat().filter(v=>v===n).length;return <button key={n} disabled={paused||complete} className={selectedValue===n?"chosen":""} onClick={()=>enterNumber(n)}><b>{n}</b><small>{9-count} left</small></button>;})}</div><div className="tool-row"><button onClick={erase} disabled={paused}><Eraser size={15}/> Erase</button><button onClick={undo} disabled={!history.length}><Undo2 size={15}/> Undo</button><button onClick={redo} disabled={!future.length}><Redo2 size={15}/> Redo</button></div></div>
         <div className="actions-card"><button className="hint-button" onClick={hint} disabled={paused||complete}><Lightbulb size={16}/> Get a hint <span>{hintsUsed} used</span></button><button className="reset-button" onClick={() => setConfirmation({ kind: "restart" })}><RotateCcw size={15}/> Restart puzzle</button><button className="new-game-button" onClick={() => setConfirmation({ kind: "new", level: difficulty })}><Sparkles size={15}/> New puzzle</button></div>
