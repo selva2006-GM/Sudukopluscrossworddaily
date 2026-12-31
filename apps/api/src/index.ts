@@ -103,21 +103,6 @@ function derivePuzzleCategory(grid: number[][]): string {
   return "Expert challenge";
 }
 
-function leaderboardPenaltySeconds(score: {
-  elapsed_seconds: number;
-  paused_seconds: number;
-  pause_count: number;
-  resume_count: number;
-  mistakes: number;
-  hints_used: number;
-}): number {
-  return score.elapsed_seconds
-    + score.paused_seconds * 0.5
-    + score.pause_count * 15
-    + score.resume_count * 5
-    + score.mistakes * 45
-    + score.hints_used * 90;
-}
 
 async function sendResendEmail(input: { to: string; subject: string; html: string; text: string; idempotencyKey: string }): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY;
@@ -502,6 +487,7 @@ async function ensureSchema(): Promise<void> {
           AND duplicate.id > keeper.id
       `);
       await pool!.query("CREATE UNIQUE INDEX IF NOT EXISTS community_puzzles_puzzle_hash_unique_idx ON community_puzzles(puzzle_hash)");
+      await pool!.query("ALTER TABLE community_puzzles ALTER COLUMN puzzle_hash SET NOT NULL");
 
       await pool!.query(`
         CREATE TABLE IF NOT EXISTS community_puzzle_likes (
