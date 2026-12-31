@@ -1503,28 +1503,31 @@ app.post("/api/matches/:id/finish", requireAuth, async (req, res) => {
       const one = ratings.rows.find((r) => String(r.user_id) === oneId)!;
       const two = ratings.rows.find((r) => String(r.user_id) === twoId)!;
       const winnerId = String(match.winner_user_id ?? results.rows.find((r) => r.outcome === "win")?.user_id);
-      const deltaOne = matchEloDelta(Number(one.rating),Number(two.rating),winnerId === oneId ? 1 : 0);
-      const deltaTwo = -deltaOne;
+      const beforeOne = Number(one.rating);
+      const beforeTwo = Number(two.rating);
+      const proposedDeltaOne = matchEloDelta(beforeOne,beforeTwo,winnerId === oneId ? 1 : 0);
+      const afterOne = Math.max(100,beforeOne + proposedDeltaOne);
+      const afterTwo = Math.max(100,beforeTwo - (afterOne - beforeOne));
       const loserId = winnerId === oneId ? twoId : oneId;
       await client.query(
-        `UPDATE sudoku_match_ratings SET rating=GREATEST(100,rating+$2),
+        `UPDATE sudoku_match_ratings SET rating=$2,
           wins=wins+CASE WHEN user_id=$3 THEN 1 ELSE 0 END,
           losses=losses+CASE WHEN user_id=$4 THEN 1 ELSE 0 END,updated_at=NOW() WHERE user_id=$1`,
-        [oneId,deltaOne,winnerId,loserId],
+        [oneId,afterOne,winnerId,loserId],
       );
       await client.query(
-        `UPDATE sudoku_match_ratings SET rating=GREATEST(100,rating+$2),
+        `UPDATE sudoku_match_ratings SET rating=$2,
           wins=wins+CASE WHEN user_id=$3 THEN 1 ELSE 0 END,
           losses=losses+CASE WHEN user_id=$4 THEN 1 ELSE 0 END,updated_at=NOW() WHERE user_id=$1`,
-        [twoId,deltaTwo,winnerId,loserId],
+        [twoId,afterTwo,winnerId,loserId],
       );
       await client.query(
         `UPDATE sudoku_match_results SET
           rating_before=CASE WHEN user_id=$1 THEN $3 ELSE $4 END,
-          rating_after=CASE WHEN user_id=$1 THEN $3+$5 ELSE $4+$6 END,
-          rating_change=CASE WHEN user_id=$1 THEN $5 ELSE $6 END
+          rating_after=CASE WHEN user_id=$1 THEN $5 ELSE $6 END,
+          rating_change=CASE WHEN user_id=$1 THEN $5-$3 ELSE $6-$4 END
          WHERE match_id=$2`,
-        [oneId,matchId,Number(one.rating),Number(two.rating),deltaOne,deltaTwo],
+        [oneId,matchId,beforeOne,beforeTwo,afterOne,afterTwo],
       );
       await client.query("UPDATE sudoku_matches SET state='finished',completed_at=NOW() WHERE id=$1", [matchId]);
     }
