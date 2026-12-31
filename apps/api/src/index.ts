@@ -327,8 +327,10 @@ async function requireAuth(
   next: express.NextFunction,
 ): Promise<void> {
   if (!databaseRequired(res)) return;
+  let stage = "ensure-auth-schema";
   try {
     await ensureSchema();
+    stage = "read-auth-session";
     const user = await getAuthenticatedUser(req);
     if (!user) {
       res.status(401).json({ error: "Please sign in to continue." });
@@ -337,8 +339,16 @@ async function requireAuth(
     res.locals.authUser = user;
     next();
   } catch (error) {
-    console.error("Authentication check failed:", error);
-    res.status(500).json({ error: "Could not verify your account session." });
+    console.error("Authentication check failed:", { stage, error });
+    const dbError = error as { code?: string; detail?: string; hint?: string; position?: string };
+    const diagnostics = process.env.NODE_ENV !== "production" ? {
+      diagnostic: `${stage}: ${error instanceof Error ? error.message : "Unknown database error"}`,
+      dbCode: dbError.code,
+      dbDetail: dbError.detail,
+      dbHint: dbError.hint,
+      dbPosition: dbError.position,
+    } : {};
+    res.status(500).json({ error: "Could not verify your account session.", ...diagnostics });
   }
 }
 
@@ -613,13 +623,23 @@ app.get("/api", (_req, res) => {
 
 app.get("/api/auth/me", async (req, res) => {
   if (!databaseRequired(res)) return;
+  let stage = "ensure-auth-schema";
   try {
     await ensureSchema();
+    stage = "read-auth-session";
     const user = await getAuthenticatedUser(req);
     res.json({ user });
   } catch (error) {
-    console.error("Could not read account session:", error);
-    res.status(500).json({ error: "Could not load your account." });
+    console.error("Could not read account session:", { stage, error });
+    const dbError = error as { code?: string; detail?: string; hint?: string; position?: string };
+    const diagnostics = process.env.NODE_ENV !== "production" ? {
+      diagnostic: `${stage}: ${error instanceof Error ? error.message : "Unknown database error"}`,
+      dbCode: dbError.code,
+      dbDetail: dbError.detail,
+      dbHint: dbError.hint,
+      dbPosition: dbError.position,
+    } : {};
+    res.status(500).json({ error: "Could not load your account.", ...diagnostics });
   }
 });
 
@@ -1531,9 +1551,12 @@ app.get("/api/matches/:id", requireAuth, async (req, res) => {
   const matchId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   if (!matchId || !/^\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
   const user = res.locals.authUser as AuthUser;
+  let stage = "ensure-match-schema";
   try {
     await ensureMatchSchema();
+    stage = "resolve-match-deadline";
     await resolveExpiredMatch(matchId);
+    stage = "select-match-and-players";
     const found = await pool!.query(
       `SELECT m.id,m.player_one_id,m.player_two_id,m.puzzle,m.started_at,m.deadline_at,m.time_limit_seconds,m.state,m.winner_user_id,
         p1.name AS name_one,p2.name AS name_two,r1.rating AS rating_one,r2.rating AS rating_two
@@ -1547,15 +1570,18 @@ app.get("/api/matches/:id", requireAuth, async (req, res) => {
     if (!found.rowCount) return res.status(404).json({ error: "Match not found." });
     const row = found.rows[0] as any;
     const isOne = String(row.player_one_id) === user.id;
+    stage = "select-player-results";
     const opponentId = String(isOne ? row.player_two_id : row.player_one_id);
     const mine = await pool!.query(
       "SELECT elapsed_seconds,mistakes,outcome,rating_before,rating_after,rating_change FROM sudoku_match_results WHERE match_id=$1 AND user_id=$2",
       [matchId,user.id],
     );
+    stage = "select-opponent-result";
     const theirs = await pool!.query(
       "SELECT elapsed_seconds,mistakes FROM sudoku_match_results WHERE match_id=$1 AND user_id=$2",
       [matchId,opponentId],
     );
+    stage = "build-match-response";
     const hasFinished = Boolean(mine.rowCount);
     const myResult = mine.rows[0] ?? null;
     const opponentResult = theirs.rows[0] ?? null;
@@ -1579,11 +1605,16 @@ app.get("/api/matches/:id", requireAuth, async (req, res) => {
       bothFinished: hasFinished && Boolean(opponentResult),
     }});
   } catch (error) {
-    console.error("Match lookup failed:", { matchId, userId: user.id, error });
-    const diagnostic = process.env.NODE_ENV !== "production" && error instanceof Error
-      ? error.message
-      : undefined;
-    res.status(500).json({ error: "Could not load this match.", diagnostic });
+    console.error("Match lookup failed:", { stage, matchId, userId: user.id, error });
+    const dbError = error as { code?: string; detail?: string; hint?: string; position?: string };
+    const diagnostics = process.env.NODE_ENV !== "production" ? {
+      diagnostic: `${stage}: ${error instanceof Error ? error.message : "Unknown database error"}`,
+      dbCode: dbError.code,
+      dbDetail: dbError.detail,
+      dbHint: dbError.hint,
+      dbPosition: dbError.position,
+    } : {};
+    res.status(500).json({ error: "Could not load this match.", ...diagnostics });
   }
 });
 
