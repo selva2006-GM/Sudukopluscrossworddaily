@@ -364,8 +364,8 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
         </div>
         {!match.result && <><div className="match-number-pad">{[1,2,3,4,5,6,7,8,9].map((digit) => <button type="button" key={digit} onClick={() => enterDigit(digit)} disabled={!selected || busy || remainingSeconds <= 0}>{digit}</button>)}<button type="button" className="match-erase" onClick={eraseCell} disabled={!selected || busy || remainingSeconds <= 0}>Erase</button></div><p className="match-keyboard-hint">Keyboard: click an empty cell, then press <kbd>1–9</kbd>. <kbd>Backspace</kbd> or <kbd>Delete</kbd> clears it.</p></>}
         {busy && complete && <p className="match-submitting"><LoaderCircle size={14}/> Checking your finish with the match server…</p>}
-        {match.result && <div className={`match-result-banner ${match.result.outcome === "win" ? "won" : "lost"}`}>
-          <Trophy size={21}/><div><b>{match.result.outcome === "win" ? "You won the race!" : "Your opponent finished first."}</b>
+        {match.result && <div className={`match-result-banner ${match.result.outcome === "win" ? "won" : match.result.outcome === "loss" ? "lost" : "draw"}`}>
+          <Trophy size={21}/><div><b>{match.result.outcome === "win" ? "You won the race!" : match.result.outcome === "draw" ? "Time is up — it’s a draw." : "You lost the race."}</b>
             <span>{match.result.ratingChange === null ? "Match result recorded. Rating will update when both players have finished." : `Match Rating ${match.result.ratingChange > 0 ? "+" : ""}${match.result.ratingChange} · now ${match.result.ratingAfter}`}</span>
             {match.bothFinished && <small>Both players finished · your time {formatMatchTime(match.result.elapsedSeconds)} · {match.result.mistakes} mistakes</small>}
           </div>
