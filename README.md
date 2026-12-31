@@ -60,6 +60,22 @@ For deployment, configure `DATABASE_URL` and `CLIENT_ORIGIN` in the API host's e
 - External sharing: every public Community puzzle has a Share action. Supported browsers open the native share sheet; otherwise the app copies a direct link. Opening the link loads that exact puzzle in Sudoku Studio.
 - Learning studio: the path begins with the row, column and 3×3 box rules, then gives a three-question interactive test. Passing all three unlocks lessons for naked singles, hidden singles, pencil marks, locked candidates, pairs, X-Wing, Swordfish and XY-Wing.
 
+## 1v1 Sudoku matches
+
+- Open **1 vs 1** and choose **Find an opponent**. Matchmaking pairs players using their current Match Ratings and creates one medium puzzle shared by both boards.
+- The first player to submit a complete, valid solution is recorded as the winner. That player sees the win immediately. The other player's API response intentionally hides the opponent's finished state and winner until they submit their own completed grid.
+- Each match has a private chat room. Messages are stored in Neon and refreshed while the match is open.
+- Match Rating is separate from the solo puzzle leaderboard. New players start at **1200**; a chess-style Elo calculation with K=32 updates both ratings when both players have finished. This delay prevents the second player from inferring the result from a rating change before completing their own race.
+- Match puzzle generation and final grid validation happen on the API. The solution is not returned to either browser.
+
+Match API routes:
+- `GET /api/matchmaking/profile` — your Match Rating and top 20 players.
+- `GET /api/matchmaking/status` — current queue or active match.
+- `POST /api/matchmaking/join` and `POST /api/matchmaking/leave` — enter or leave the queue.
+- `GET /api/matches/:id` — match board and privacy-filtered result.
+- `POST /api/matches/:id/finish` — submit a completed grid.
+- `GET /api/matches/:id/chat` and `POST /api/matches/:id/chat` — private match messages.
+
 ## Leaderboard scoring
 
 The session starts when the puzzle board is shown. For Community puzzles, this is when the player opens the selected puzzle. The game records:
