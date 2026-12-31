@@ -32,9 +32,17 @@ async function requestJson<T>(apiBaseUrl: string, path: string, init: RequestIni
     credentials: "include",
     headers: { ...(init.body ? { "Content-Type": "application/json" } : {}), ...init.headers },
   });
-  const payload = await response.json().catch(() => ({})) as T & { error?: string; diagnostic?: string };
+  const payload = await response.json().catch(() => ({})) as T & {
+    error?: string; diagnostic?: string; dbCode?: string; dbDetail?: string; dbHint?: string;
+  };
   if (!response.ok) {
-    const detail = payload.diagnostic ? ` · ${payload.diagnostic}` : "";
+    const diagnostics = [
+      payload.diagnostic,
+      payload.dbCode ? `PostgreSQL ${payload.dbCode}` : "",
+      payload.dbDetail,
+      payload.dbHint,
+    ].filter(Boolean);
+    const detail = diagnostics.length ? ` · ${diagnostics.join(" · ")}` : "";
     throw new Error((payload.error || "The match service could not complete that request.") + detail);
   }
   return payload;
