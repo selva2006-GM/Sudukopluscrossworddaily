@@ -1351,20 +1351,23 @@ async function settleMatchRatings(client: PoolClient, matchId: string, playerOne
   const afterOne = Math.max(100, beforeOne + proposedDelta);
   const afterTwo = Math.max(100, beforeTwo - (afterOne - beforeOne));
 
-  const updateRating = async (userId: string, before: number, after: number, outcome: string) => {
+  const updateRating = async (userId: string, after: number, outcome: string) => {
+    const wins = outcome === "win" ? 1 : 0;
+    const losses = outcome === "loss" ? 1 : 0;
+    const draws = outcome === "draw" ? 1 : 0;
     await client.query(
       `UPDATE sudoku_match_ratings
        SET rating=$2,
-           wins=wins+CASE WHEN $3='win' THEN 1 ELSE 0 END,
-           losses=losses+CASE WHEN $3='loss' THEN 1 ELSE 0 END,
-           draws=draws+CASE WHEN $3='draw' THEN 1 ELSE 0 END,
+           wins=wins+$3,
+           losses=losses+$4,
+           draws=draws+$5,
            updated_at=NOW()
        WHERE user_id=$1`,
-      [userId, after, outcome],
+      [userId, after, wins, losses, draws],
     );
   };
-  await updateRating(playerOneId, beforeOne, afterOne, oneOutcome);
-  await updateRating(playerTwoId, beforeTwo, afterTwo, twoOutcome);
+  await updateRating(playerOneId, afterOne, oneOutcome);
+  await updateRating(playerTwoId, afterTwo, twoOutcome);
 
   await client.query(
     `UPDATE sudoku_match_results SET
