@@ -960,17 +960,17 @@ app.post("/api/community/puzzles/:id/like", requireAuth, async (req, res) => {
     }
     const existing = await client.query(
       "SELECT 1 FROM community_puzzle_likes WHERE puzzle_id = $1 AND user_id = $2",
-      [req.params.id, user.id],
+      [puzzleId, user.id],
     );
     let liked: boolean;
     if (existing.rowCount) {
-      await client.query("DELETE FROM community_puzzle_likes WHERE puzzle_id = $1 AND user_id = $2", [req.params.id, user.id]);
+      await client.query("DELETE FROM community_puzzle_likes WHERE puzzle_id = $1 AND user_id = $2", [puzzleId, user.id]);
       await client.query("UPDATE community_puzzles SET likes = GREATEST(likes - 1, 0) WHERE id = $1", [puzzleId]);
       liked = false;
     } else {
       await client.query(
         "INSERT INTO community_puzzle_likes (puzzle_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        [req.params.id, user.id],
+        [puzzleId, user.id],
       );
       await client.query("UPDATE community_puzzles SET likes = likes + 1 WHERE id = $1", [puzzleId]);
       liked = true;
@@ -998,7 +998,7 @@ app.post("/api/community/puzzles/:id/solve", requireAuth, async (req, res) => {
        SELECT id, $2 FROM community_puzzles WHERE id = $1
        ON CONFLICT DO NOTHING
        RETURNING puzzle_id`,
-      [req.params.id, user.id],
+      [puzzleId, user.id],
     );
     if (inserted.rowCount) {
       await pool!.query("UPDATE community_puzzles SET solves = solves + 1 WHERE id = $1", [puzzleId]);
