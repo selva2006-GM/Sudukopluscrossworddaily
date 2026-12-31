@@ -32,8 +32,11 @@ async function requestJson<T>(apiBaseUrl: string, path: string, init: RequestIni
     credentials: "include",
     headers: { ...(init.body ? { "Content-Type": "application/json" } : {}), ...init.headers },
   });
-  const payload = await response.json().catch(() => ({})) as T & { error?: string };
-  if (!response.ok) throw new Error(payload.error || "The match service could not complete that request.");
+  const payload = await response.json().catch(() => ({})) as T & { error?: string; diagnostic?: string };
+  if (!response.ok) {
+    const detail = payload.diagnostic ? ` · ${payload.diagnostic}` : "";
+    throw new Error((payload.error || "The match service could not complete that request.") + detail);
+  }
   return payload;
 }
 
