@@ -27,7 +27,7 @@ A community-driven Sudoku platform with a date-seeded Daily Challenge and a publ
 - API: http://localhost:4000
 - API health check: http://localhost:4000/api/health
 
-The API creates the `community_puzzles` table automatically the first time it connects. You do not need to run a manual SQL migration.
+The API creates and upgrades the Community, account, like, solve, and leaderboard tables automatically when it connects. The migration adds new columns, fingerprints existing puzzle grids, merges duplicate puzzle counters into the oldest copy, and prevents the same grid from being shared again. You do not need to run a manual SQL migration.
 
 ## Environment variables
 API variables belong in `apps/api/.env`:
@@ -49,20 +49,36 @@ For deployment, configure `DATABASE_URL` and `CLIENT_ORIGIN` in the API host's e
 - Resend sends verification and password-reset emails. Use a Resend Sending access API key and a sender address on a domain verified in Resend.
 - Guests can still play and browse the Community library; a verified account is required to publish a puzzle.
 
-## Phase 2 features
-- Daily Challenge: all players receive the same medium puzzle for the same UTC calendar date.
-- Community library: browse public submissions, play a shared grid, and count launches.
-- The API validates the solution and verifies that each published puzzle has exactly one solution before saving it.
+## Gameplay, community and learning
 
-## Phase 3 features
+- Daily Challenge: all players receive the same medium puzzle for the same UTC calendar date.
 - Puzzle selection: start a generated Easy, Medium, Hard, or Expert puzzle, open the Daily Challenge, or launch a puzzle from the Community library.
-- Learning studio: guided lessons covering Sudoku rules, naked singles, hidden singles, pencil marks, and a short knowledge check.
-- Leaderboard: completed solves from signed-in, email-verified accounts are saved in Neon. The public board displays each player's best submitted time per difficulty, with fewer mistakes used as the tie-breaker.
-- Leaderboard results are intended for friendly progress tracking. Solve times and mistake counts are submitted by the browser and are not a tamper-proof competitive ranking system.
+- Community publishing: add a title and an optional 500-character note. The API validates the solution and requires exactly one solution before saving.
+- Automatic category: every published grid is assigned a category from its clue count: Warm-up (40+), Beginner (34–39), Classic (29–33), Advanced (25–28), or Expert challenge (fewer than 25).
+- Duplicate protection: a SHA-256 fingerprint of the normalized 9×9 clue grid prevents the same puzzle from being published under a different title. Existing duplicate rows are consolidated during the schema upgrade.
+- Community engagement: signed-in verified accounts can like or unlike each puzzle. Each account can contribute one like and one counted solve per puzzle. Launches, distinct verified-account solves, and likes are displayed separately.
+- Learning studio: the path begins with the row, column and 3×3 box rules, then gives a three-question interactive test. Passing all three unlocks lessons for naked singles, hidden singles, pencil marks, locked candidates, pairs, X-Wing, Swordfish and XY-Wing.
+
+## Leaderboard scoring
+
+The session starts when the puzzle board is shown. For Community puzzles, this is when the player opens the selected puzzle. The game records:
+- Active solving time, excluding time explicitly spent paused.
+- Total time, including paused duration, plus paused seconds shown separately.
+- Number of pauses and resumes.
+- Mistakes and hints used.
+
+The lower penalty time ranks higher:
+
+`penalty time = total seconds + (pauses × 15) + (resumes × 5) + (mistakes × 45) + (hints × 90)`
+
+The public leaderboard shows each verified account's best result per difficulty using that combined score. The values are submitted by the browser and are intended for friendly progress tracking, not as a tamper-proof competitive ranking system.
 
 API routes:
 - `GET /api/leaderboard` — public leaderboard; accepts an optional `difficulty` filter.
 - `POST /api/leaderboard/scores` — save a completed result for the signed-in account.
+- `POST /api/community/puzzles` — publish a unique, validated puzzle with an optional note and automatic category.
+- `POST /api/community/puzzles/:id/like` — toggle the signed-in account's like.
+- `POST /api/community/puzzles/:id/solve` — count the first verified-account solve for a puzzle.
 
 ## Useful commands
 ```bash
