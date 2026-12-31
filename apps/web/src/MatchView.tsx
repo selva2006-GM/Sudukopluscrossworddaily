@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Clock3, LoaderCircle, LogIn, MessageCircle, RefreshCw, Send, ShieldCheck, Swords, Trophy, XCircle } from "lucide-react";
+import { Clock3, Flag, LoaderCircle, LogIn, MessageCircle, RefreshCw, Send, ShieldCheck, Swords, Trophy, XCircle } from "lucide-react";
 import { getConflicts, isComplete, type Grid } from "../../../packages/sudoku/src/index";
 
 type MatchUser = { id: string; name: string; email: string };
 type Rating = { rating: number; wins: number; losses: number; draws: number };
 type MatchLeader = { name: string; rating: number; wins: number; losses: number; draws: number };
 type MatchResult = {
-  outcome: "win" | "loss";
+  outcome: "win" | "loss" | "draw";
   elapsedSeconds: number;
   mistakes: number;
   ratingBefore: number | null;
@@ -17,6 +17,8 @@ type MatchSnapshot = {
   id: string;
   puzzle: Grid;
   startedAt: string;
+  deadlineAt: string;
+  timeLimitSeconds: number;
   me: { name: string; rating: number };
   opponent: { name: string; rating: number; finished: boolean; elapsedSeconds: number | null; mistakes: number | null };
   result: MatchResult | null;
@@ -60,6 +62,9 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
   const [selected, setSelected] = useState<[number, number] | null>(null);
   const [mistakes, setMistakes] = useState(0);
   const [seconds, setSeconds] = useState(0);
+  const [remainingSeconds, setRemainingSeconds] = useState(20 * 60);
+  const [confirmResign, setConfirmResign] = useState(false);
+  const [resigning, setResigning] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatDraft, setChatDraft] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
@@ -89,6 +94,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
     setMatch(next);
     setMatchLoadError("");
     setSeconds(Math.max(0, Math.floor((Date.now() - new Date(next.startedAt).getTime()) / 1000)));
+    setRemainingSeconds(Math.max(0, Math.ceil((new Date(next.deadlineAt).getTime() - Date.now()) / 1000)));
     if (next.bothFinished) void refreshProfile().catch(() => undefined);
   }, [apiBaseUrl, refreshProfile]);
 
@@ -158,6 +164,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
     if (!match || match.result) return;
     const timer = window.setInterval(() => {
       setSeconds(Math.max(0, Math.floor((Date.now() - new Date(match.startedAt).getTime()) / 1000)));
+      setRemainingSeconds(Math.max(0, Math.ceil((new Date(match.deadlineAt).getTime() - Date.now()) / 1000)));
     }, 500);
     return () => window.clearInterval(timer);
   }, [match]);
@@ -237,6 +244,40 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
     setGrid(next);
   };
 
+  useEffect(() => {
+    const handleMatchKeys = (event: KeyboardEvent) => {
+      if (!match || match.result || busy) return;
+      const target = event.target;
+      if (target instanceof HTMLElement &&
+          (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      if (/^[1-9]$/.test(event.key)) {
+        event.preventDefault();
+        enterDigit(Number(event.key));
+      } else if (event.key === "Backspace" || event.key === "Delete") {
+        event.preventDefault();
+        eraseCell();
+      }
+    };
+    window.addEventListener("keydown", handleMatchKeys);
+    return () => window.removeEventListener("keydown", handleMatchKeys);
+  }, [match, busy, enterDigit, eraseCell]);
+
+  const resignMatch = async () => {
+    if (!matchId || resigning || match?.result) return;
+    setResigning(true);
+    setError("");
+    try {
+      await requestJson<{ result: MatchResult }>(apiBaseUrl, "/api/matches/" + encodeURIComponent(matchId) + "/resign", { method: "POST" });
+      setConfirmResign(false);
+      await refreshMatch(matchId);
+      await refreshProfile().catch(() => undefined);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not resign from this match.");
+    } finally {
+      setResigning(false);
+    }
+  };
+
   const sendMessage = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!matchId || !chatDraft.trim() || chatBusy) return;
@@ -258,6 +299,8 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
   const startNextMatch = async () => {
     setMatch(null);
     setMatchId(null);
+    setConfirmResign(false);
+    setRemainingSeconds(20 * 60);
     setMessages([]);
     setGrid([]);
     loadedMatchId.current = null;
@@ -274,7 +317,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
 
   return <section className="match-page">
     <div className="match-page-heading">
-      <div className="match-intro"><span className="section-kicker">SUDOKU DUEL · 1 VS 1</span><h2>Race another mind.</h2><p>Both players receive the same medium puzzle. First valid solve wins.</p></div>
+      <div className="match-intro"><span className="section-kicker">SUDOKU DUEL · 1 VS 1</span><h2>Race another mind.</h2><p>Both players receive the same medium puzzle. First valid solve wins · 20-minute limit.</p></div>
       <div className="match-rating-card"><span className="section-kicker">YOUR MATCH RATING</span><strong>{rating?.rating ?? "—"}</strong><div><span>{rating?.wins ?? 0} wins</span><span>{rating?.losses ?? 0} losses</span></div><small>Starting rating · 1200</small></div>
     </div>
 
@@ -287,7 +330,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
         <h3>{searching ? "Finding your opponent…" : "Ready for a duel?"}</h3>
         <p>{searching ? "You are in the queue. We are pairing you with a player near your Match Rating." : "Enter matchmaking and you will be paired with another signed-in player. Both of you start the same generated puzzle together."}</p>
         {searching ? <><div className="match-searching"><LoaderCircle size={17}/> Searching for an opponent</div><button type="button" className="match-secondary" onClick={() => void leaveQueue()} disabled={busy}>Cancel search</button></> : <button type="button" className="match-primary" onClick={() => void joinMatchmaking()} disabled={busy}><Swords size={15}/> {busy ? "Connecting…" : "Find an opponent"}</button>}
-        <div className="match-rule-list"><span><ShieldCheck size={14}/> Same puzzle for both players</span><span><MessageCircle size={14}/> Private match chat</span><span><Trophy size={14}/> Separate Elo rating</span></div>
+        <div className="match-rule-list"><span><ShieldCheck size={14}/> Same puzzle for both players</span><span><MessageCircle size={14}/> Private match chat</span><span><Trophy size={14}/> Separate Elo rating</span><span><Clock3 size={14}/> 20-minute time limit</span></div>
       </section>
 
       <section className="match-panel match-leaderboard-panel">
@@ -303,7 +346,11 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
           <div className="match-versus">VS</div>
           <div className="match-player opponent"><span className="match-avatar">{match.opponent.name.slice(0,1).toUpperCase()}</span><span><b>{match.opponent.name}</b><small>{match.opponent.rating} rating</small></span></div>
         </div>
-        <div className="match-clock-row"><span><Clock3 size={15}/> {formatMatchTime(seconds)}</span><span>{filled}/81 cells</span><span>{mistakes} mistakes</span></div>
+        <div className="match-clock-row">
+          <span><Clock3 size={15}/> {formatMatchTime(seconds)} elapsed</span>
+          <span className={remainingSeconds <= 120 ? "match-time-left urgent" : "match-time-left"}>Time left {formatMatchTime(remainingSeconds)}</span>
+          <span>{filled}/81 cells · {mistakes} mistakes</span>
+        </div>
         <div className="match-progress-track"><span style={{ width: `${Math.min(100, (filled / 81) * 100)}%` }}/></div>
         <div className="match-sudoku-board" role="grid" aria-label="1 versus 1 Sudoku board">
           {grid.length === 9 && grid.map((row, r) => row.map((value, c) => {
@@ -333,6 +380,16 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
             <><b>Opponent is still solving</b><p>Your finish is recorded. The match rating will settle when the other board is complete.</p></>}
           {!match.result && <small className="match-privacy-note"><ShieldCheck size={12}/> Their completion status is kept private from you.</small>}
         </section>
+        {!match.result && <section className="match-panel match-resign-panel">
+          {confirmResign ? <>
+            <b>Resign this match?</b>
+            <p>Your opponent will be awarded the win and your Match Rating will decrease.</p>
+            <div className="match-resign-actions">
+              <button type="button" className="match-secondary" onClick={() => setConfirmResign(false)} disabled={resigning}>Keep playing</button>
+              <button type="button" className="match-resign-confirm" onClick={() => void resignMatch()} disabled={resigning}>{resigning ? "Resigning…" : "Confirm resignation"}</button>
+            </div>
+          </> : <button type="button" className="match-resign-trigger" onClick={() => setConfirmResign(true)}><Flag size={14}/> Resign match</button>}
+        </section>}
         <section className="match-panel match-chat-panel">
           <div className="match-chat-heading"><div><span className="section-kicker">PRIVATE MATCH ROOM</span><h3>Chat</h3></div><MessageCircle size={18}/></div>
           <div className="match-chat-messages" aria-live="polite">
