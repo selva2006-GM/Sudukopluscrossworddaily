@@ -924,14 +924,15 @@ app.post("/api/community/puzzles", requireAuth, async (req, res) => {
 
 app.post("/api/community/puzzles/:id/play", async (req, res) => {
   if (!databaseRequired(res)) return;
-  if (!/^\\d+$/.test(req.params.id)) {
+  const puzzleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!puzzleId || !/^\d+$/.test(puzzleId)) {
     return res.status(400).json({ error: "Invalid puzzle id." });
   }
   try {
     await ensureSchema();
     const result = await pool!.query(
       "UPDATE community_puzzles SET plays = plays + 1 WHERE id = $1 RETURNING plays",
-      [req.params.id],
+      [puzzleId],
     );
     if (!result.rowCount) return res.status(404).json({ error: "Puzzle not found." });
     res.json({ plays: result.rows[0]!.plays });
@@ -943,14 +944,15 @@ app.post("/api/community/puzzles/:id/play", async (req, res) => {
 
 app.post("/api/community/puzzles/:id/like", requireAuth, async (req, res) => {
   if (!databaseRequired(res)) return;
-  if (!/^\\d+$/.test(req.params.id)) return res.status(400).json({ error: "Invalid puzzle id." });
+  const puzzleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!puzzleId || !/^\d+$/.test(puzzleId)) return res.status(400).json({ error: "Invalid puzzle id." });
   const user = res.locals.authUser as AuthUser;
   const client = await pool!.connect();
   try {
     await client.query("BEGIN");
     const puzzleResult = await client.query(
       "SELECT id FROM community_puzzles WHERE id = $1 FOR UPDATE",
-      [req.params.id],
+      [puzzleId],
     );
     if (!puzzleResult.rowCount) {
       await client.query("ROLLBACK");
@@ -963,17 +965,17 @@ app.post("/api/community/puzzles/:id/like", requireAuth, async (req, res) => {
     let liked: boolean;
     if (existing.rowCount) {
       await client.query("DELETE FROM community_puzzle_likes WHERE puzzle_id = $1 AND user_id = $2", [req.params.id, user.id]);
-      await client.query("UPDATE community_puzzles SET likes = GREATEST(likes - 1, 0) WHERE id = $1", [req.params.id]);
+      await client.query("UPDATE community_puzzles SET likes = GREATEST(likes - 1, 0) WHERE id = $1", [puzzleId]);
       liked = false;
     } else {
       await client.query(
         "INSERT INTO community_puzzle_likes (puzzle_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
         [req.params.id, user.id],
       );
-      await client.query("UPDATE community_puzzles SET likes = likes + 1 WHERE id = $1", [req.params.id]);
+      await client.query("UPDATE community_puzzles SET likes = likes + 1 WHERE id = $1", [puzzleId]);
       liked = true;
     }
-    const count = await client.query("SELECT likes FROM community_puzzles WHERE id = $1", [req.params.id]);
+    const count = await client.query("SELECT likes FROM community_puzzles WHERE id = $1", [puzzleId]);
     await client.query("COMMIT");
     res.json({ liked, likes: count.rows[0]!.likes });
   } catch (error) {
@@ -987,22 +989,23 @@ app.post("/api/community/puzzles/:id/like", requireAuth, async (req, res) => {
 
 app.post("/api/community/puzzles/:id/solve", requireAuth, async (req, res) => {
   if (!databaseRequired(res)) return;
-  if (!/^\\d+$/.test(req.params.id)) return res.status(400).json({ error: "Invalid puzzle id." });
+  const puzzleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!puzzleId || !/^\d+$/.test(puzzleId)) return res.status(400).json({ error: "Invalid puzzle id." });
   const user = res.locals.authUser as AuthUser;
   try {
     const inserted = await pool!.query(
       `INSERT INTO community_puzzle_solves (puzzle_id, user_id)
-       VALUES ($1, $2)
+       SELECT id, $2 FROM community_puzzles WHERE id = $1
        ON CONFLICT DO NOTHING
        RETURNING puzzle_id`,
       [req.params.id, user.id],
     );
     if (inserted.rowCount) {
-      await pool!.query("UPDATE community_puzzles SET solves = solves + 1 WHERE id = $1", [req.params.id]);
+      await pool!.query("UPDATE community_puzzles SET solves = solves + 1 WHERE id = $1", [puzzleId]);
     }
     const result = await pool!.query(
       "SELECT solves FROM community_puzzles WHERE id = $1",
-      [req.params.id],
+      [puzzleId],
     );
     if (!result.rowCount) return res.status(404).json({ error: "Puzzle not found." });
     res.json({ solved: Boolean(inserted.rowCount), solves: result.rows[0]!.solves });
