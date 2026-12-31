@@ -1145,6 +1145,451 @@ app.post("/api/leaderboard/scores", requireAuth, async (req, res) => {
 });
 
 
+
+/* 1v1 Sudoku matchmaking, private finish visibility, match chat and Elo. */
+const matchChatSchema = z.object({ message: z.string().trim().min(1).max(280) });
+const matchFinishSchema = z.object({ grid: gridSchema, mistakes: z.number().int().min(0).max(10000).default(0) });
+let matchSchemaPromise: Promise<void> | null = null;
+
+async function ensureMatchSchema(): Promise<void> {
+  if (!pool) throw new Error("DATABASE_NOT_CONFIGURED");
+  if (!matchSchemaPromise) {
+    matchSchemaPromise = pool.query(`
+      CREATE TABLE IF NOT EXISTS sudoku_match_ratings (
+        user_id BIGINT PRIMARY KEY REFERENCES auth_users(id) ON DELETE CASCADE,
+        rating INTEGER NOT NULL DEFAULT 1200 CHECK (rating >= 100),
+        wins INTEGER NOT NULL DEFAULT 0 CHECK (wins >= 0),
+        losses INTEGER NOT NULL DEFAULT 0 CHECK (losses >= 0),
+        draws INTEGER NOT NULL DEFAULT 0 CHECK (draws >= 0),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS sudoku_match_queue (
+        user_id BIGINT PRIMARY KEY REFERENCES auth_users(id) ON DELETE CASCADE,
+        rating INTEGER NOT NULL DEFAULT 1200,
+        joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS sudoku_match_queue_joined_idx ON sudoku_match_queue(joined_at);
+      CREATE TABLE IF NOT EXISTS sudoku_matches (
+        id BIGSERIAL PRIMARY KEY,
+        player_one_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+        player_two_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+        difficulty VARCHAR(10) NOT NULL DEFAULT 'medium',
+        puzzle JSONB NOT NULL,
+        winner_user_id BIGINT REFERENCES auth_users(id) ON DELETE SET NULL,
+        state VARCHAR(12) NOT NULL DEFAULT 'active' CHECK (state IN ('active','finished')),
+        started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        completed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CHECK (player_one_id <> player_two_id)
+      );
+      CREATE INDEX IF NOT EXISTS sudoku_matches_player_one_idx ON sudoku_matches(player_one_id, started_at DESC);
+      CREATE INDEX IF NOT EXISTS sudoku_matches_player_two_idx ON sudoku_matches(player_two_id, started_at DESC);
+      CREATE TABLE IF NOT EXISTS sudoku_match_results (
+        match_id BIGINT NOT NULL REFERENCES sudoku_matches(id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+        elapsed_seconds INTEGER NOT NULL CHECK (elapsed_seconds > 0),
+        mistakes INTEGER NOT NULL DEFAULT 0 CHECK (mistakes >= 0),
+        outcome VARCHAR(8) NOT NULL CHECK (outcome IN ('win','loss')),
+        rating_before INTEGER,
+        rating_after INTEGER,
+        rating_change INTEGER,
+        finished_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (match_id,user_id)
+      );
+      CREATE TABLE IF NOT EXISTS sudoku_match_messages (
+        id BIGSERIAL PRIMARY KEY,
+        match_id BIGINT NOT NULL REFERENCES sudoku_matches(id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+        body VARCHAR(280) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS sudoku_match_messages_match_idx ON sudoku_match_messages(match_id,id);
+      INSERT INTO sudoku_match_ratings(user_id)
+      SELECT id FROM auth_users ON CONFLICT (user_id) DO NOTHING;
+    `).then(() => undefined).catch((error) => { matchSchemaPromise = null; throw error; });
+  }
+  await matchSchemaPromise;
+}
+
+function shuffledMatch<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j]!, copy[i]!];
+  }
+  return copy;
+}
+
+function countMatchSolutions(input: number[][], limit = 2): number {
+  const grid = input.map((row) => [...row]);
+  let count = 0;
+  const optionsAt = (row: number, col: number) => {
+    const used = new Set<number>();
+    for (let i = 0; i < 9; i++) {
+      if (grid[row]![i]) used.add(grid[row]![i]!);
+      if (grid[i]![col]) used.add(grid[i]![col]!);
+    }
+    const br = Math.floor(row / 3) * 3, bc = Math.floor(col / 3) * 3;
+    for (let r = br; r < br + 3; r++) for (let c = bc; c < bc + 3; c++) if (grid[r]![c]) used.add(grid[r]![c]!);
+    return [1,2,3,4,5,6,7,8,9].filter((value) => !used.has(value));
+  };
+  const solve = (): void => {
+    if (count >= limit) return;
+    let best: number[] | null = null, bestRow = -1, bestCol = -1;
+    for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+      if (grid[r]![c] !== 0) continue;
+      const options = optionsAt(r,c);
+      if (!options.length) return;
+      if (best === null || options.length < best.length) { best = options; bestRow = r; bestCol = c; }
+      if (best.length === 1) break;
+    }
+    if (!best) { count++; return; }
+    for (const value of best) {
+      grid[bestRow]![bestCol] = value; solve(); grid[bestRow]![bestCol] = 0;
+      if (count >= limit) return;
+    }
+  };
+  solve();
+  return count;
+}
+
+function generateMatchPuzzle(): number[][] {
+  const bands = shuffledMatch([0,1,2]), stacks = shuffledMatch([0,1,2]);
+  const rows = bands.flatMap((band) => shuffledMatch([0,1,2]).map((offset) => band * 3 + offset));
+  const cols = stacks.flatMap((stack) => shuffledMatch([0,1,2]).map((offset) => stack * 3 + offset));
+  const digits = shuffledMatch([1,2,3,4,5,6,7,8,9]);
+  const solution = rows.map((row) => cols.map((col) => digits[(row * 3 + Math.floor(row / 3) + col) % 9]!));
+  const puzzle = solution.map((row) => [...row]);
+  let clues = 81;
+  for (const index of shuffledMatch(Array.from({length:81},(_,i)=>i))) {
+    if (clues <= 32) break;
+    const row = Math.floor(index / 9), col = index % 9, old = puzzle[row]![col]!;
+    puzzle[row]![col] = 0;
+    if (countMatchSolutions(puzzle,2) === 1) clues--; else puzzle[row]![col] = old;
+  }
+  return puzzle;
+}
+
+function isValidMatchSolution(grid: number[][], puzzle: number[][]): boolean {
+  const valid = new Set([1,2,3,4,5,6,7,8,9]);
+  if (grid.length !== 9 || puzzle.length !== 9) return false;
+  for (let r = 0; r < 9; r++) {
+    if (grid[r]?.length !== 9 || puzzle[r]?.length !== 9 || new Set(grid[r]).size !== 9) return false;
+    if (grid[r]!.some((v) => !valid.has(v))) return false;
+    for (let c = 0; c < 9; c++) if (puzzle[r]![c] !== 0 && puzzle[r]![c] !== grid[r]![c]) return false;
+  }
+  for (let c = 0; c < 9; c++) if (new Set(grid.map((row) => row[c])).size !== 9) return false;
+  for (let br = 0; br < 3; br++) for (let bc = 0; bc < 3; bc++) {
+    const values: number[] = [];
+    for (let r = br*3; r < br*3+3; r++) for (let c = bc*3; c < bc*3+3; c++) values.push(grid[r]![c]!);
+    if (new Set(values).size !== 9) return false;
+  }
+  return true;
+}
+
+function matchEloDelta(rating: number, opponentRating: number, score: 1 | 0): number {
+  const expected = 1 / (1 + Math.pow(10, (opponentRating - rating) / 400));
+  return Math.round(32 * (score - expected));
+}
+
+app.get("/api/matchmaking/profile", requireAuth, async (_req, res) => {
+  if (!databaseRequired(res)) return;
+  const user = res.locals.authUser as AuthUser;
+  try {
+    await ensureMatchSchema();
+    await pool!.query("INSERT INTO sudoku_match_ratings(user_id) VALUES ($1) ON CONFLICT DO NOTHING", [user.id]);
+    const [profile, leaders] = await Promise.all([
+      pool!.query("SELECT rating,wins,losses,draws FROM sudoku_match_ratings WHERE user_id=$1", [user.id]),
+      pool!.query(`SELECT users.name,ratings.rating,ratings.wins,ratings.losses,ratings.draws
+        FROM sudoku_match_ratings ratings INNER JOIN auth_users users ON users.id=ratings.user_id
+        ORDER BY ratings.rating DESC,ratings.wins DESC,users.name ASC LIMIT 20`),
+    ]);
+    res.json({ rating: profile.rows[0], leaderboard: leaders.rows });
+  } catch (error) {
+    console.error("Match rating lookup failed:", error);
+    res.status(500).json({ error: "Could not load your Match Rating." });
+  }
+});
+
+app.get("/api/matchmaking/status", requireAuth, async (_req, res) => {
+  if (!databaseRequired(res)) return;
+  const user = res.locals.authUser as AuthUser;
+  try {
+    await ensureMatchSchema();
+    const match = await pool!.query(
+      "SELECT id FROM sudoku_matches WHERE state='active' AND (player_one_id=$1 OR player_two_id=$1) ORDER BY started_at DESC LIMIT 1",
+      [user.id],
+    );
+    if (match.rowCount) return res.json({ matched: true, matchId: String(match.rows[0]!.id) });
+    const queue = await pool!.query("SELECT joined_at FROM sudoku_match_queue WHERE user_id=$1", [user.id]);
+    res.json({ matched: false, waiting: Boolean(queue.rowCount), joinedAt: queue.rows[0]?.joined_at ?? null });
+  } catch (error) {
+    console.error("Matchmaking status failed:", error);
+    res.status(500).json({ error: "Could not check matchmaking status." });
+  }
+});
+
+app.post("/api/matchmaking/join", requireAuth, async (_req, res) => {
+  if (!databaseRequired(res)) return;
+  const user = res.locals.authUser as AuthUser;
+  const client = await pool!.connect();
+  try {
+    await ensureMatchSchema();
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock($1)", [74190231]);
+    const current = await client.query(
+      "SELECT id FROM sudoku_matches WHERE state='active' AND (player_one_id=$1 OR player_two_id=$1) ORDER BY started_at DESC LIMIT 1",
+      [user.id],
+    );
+    if (current.rowCount) {
+      await client.query("COMMIT");
+      return res.json({ matched: true, matchId: String(current.rows[0]!.id) });
+    }
+    await client.query("DELETE FROM sudoku_match_queue WHERE joined_at < NOW() - INTERVAL '3 minutes'");
+    await client.query("INSERT INTO sudoku_match_ratings(user_id) VALUES ($1) ON CONFLICT DO NOTHING", [user.id]);
+    const ownRating = await client.query("SELECT rating FROM sudoku_match_ratings WHERE user_id=$1", [user.id]);
+    await client.query(
+      "INSERT INTO sudoku_match_queue(user_id,rating) VALUES ($1,$2) ON CONFLICT(user_id) DO UPDATE SET rating=EXCLUDED.rating",
+      [user.id, ownRating.rows[0]!.rating],
+    );
+    const opponent = await client.query(
+      `SELECT user_id FROM sudoku_match_queue WHERE user_id<>$1
+       ORDER BY ABS(rating-$2),joined_at ASC FOR UPDATE SKIP LOCKED LIMIT 1`,
+      [user.id, ownRating.rows[0]!.rating],
+    );
+    if (!opponent.rowCount) {
+      await client.query("COMMIT");
+      return res.json({ matched: false, waiting: true });
+    }
+    const opponentId = String(opponent.rows[0]!.user_id);
+    const puzzle = generateMatchPuzzle();
+    const created = await client.query(
+      "INSERT INTO sudoku_matches(player_one_id,player_two_id,difficulty,puzzle) VALUES ($1,$2,'medium',$3::jsonb) RETURNING id",
+      [user.id, opponentId, JSON.stringify(puzzle)],
+    );
+    await client.query("DELETE FROM sudoku_match_queue WHERE user_id=ANY($1::bigint[])", [[user.id,opponentId]]);
+    await client.query("COMMIT");
+    res.json({ matched: true, matchId: String(created.rows[0]!.id) });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    console.error("Matchmaking join failed:", error);
+    res.status(500).json({ error: "Could not find an opponent. Please try again." });
+  } finally { client.release(); }
+});
+
+app.post("/api/matchmaking/leave", requireAuth, async (_req, res) => {
+  if (!databaseRequired(res)) return;
+  const user = res.locals.authUser as AuthUser;
+  try {
+    await ensureMatchSchema();
+    await pool!.query("DELETE FROM sudoku_match_queue WHERE user_id=$1", [user.id]);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error("Leaving matchmaking queue failed:", error);
+    res.status(500).json({ error: "Could not leave the queue." });
+  }
+});
+
+app.get("/api/matches/:id", requireAuth, async (req, res) => {
+  if (!databaseRequired(res)) return;
+  const matchId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!matchId || !/^\\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
+  const user = res.locals.authUser as AuthUser;
+  try {
+    await ensureMatchSchema();
+    const found = await pool!.query(
+      `SELECT m.id,m.player_one_id,m.player_two_id,m.puzzle,m.started_at,m.state,m.winner_user_id,
+        p1.name AS name_one,p2.name AS name_two,r1.rating AS rating_one,r2.rating AS rating_two
+       FROM sudoku_matches m
+       JOIN auth_users p1 ON p1.id=m.player_one_id JOIN auth_users p2 ON p2.id=m.player_two_id
+       JOIN sudoku_match_ratings r1 ON r1.user_id=m.player_one_id
+       JOIN sudoku_match_ratings r2 ON r2.user_id=m.player_two_id
+       WHERE m.id=$1 AND (m.player_one_id=$2 OR m.player_two_id=$2) LIMIT 1`,
+      [matchId,user.id],
+    );
+    if (!found.rowCount) return res.status(404).json({ error: "Match not found." });
+    const row = found.rows[0] as any;
+    const isOne = String(row.player_one_id) === user.id;
+    const opponentId = String(isOne ? row.player_two_id : row.player_one_id);
+    const mine = await pool!.query(
+      "SELECT elapsed_seconds,mistakes,outcome,rating_before,rating_after,rating_change FROM sudoku_match_results WHERE match_id=$1 AND user_id=$2",
+      [matchId,user.id],
+    );
+    const theirs = await pool!.query(
+      "SELECT elapsed_seconds,mistakes FROM sudoku_match_results WHERE match_id=$1 AND user_id=$2",
+      [matchId,opponentId],
+    );
+    const hasFinished = Boolean(mine.rowCount);
+    const myResult = mine.rows[0] ?? null;
+    const opponentResult = theirs.rows[0] ?? null;
+    res.json({ match: {
+      id: String(row.id), puzzle: row.puzzle, difficulty: "medium", startedAt: row.started_at,
+      me: { name: isOne ? row.name_one : row.name_two, rating: Number(isOne ? row.rating_one : row.rating_two) },
+      opponent: {
+        name: isOne ? row.name_two : row.name_one,
+        rating: Number(isOne ? row.rating_two : row.rating_one),
+        finished: hasFinished ? Boolean(opponentResult) : false,
+        elapsedSeconds: hasFinished && opponentResult ? Number(opponentResult.elapsed_seconds) : null,
+        mistakes: hasFinished && opponentResult ? Number(opponentResult.mistakes) : null,
+      },
+      result: myResult ? {
+        outcome: myResult.outcome, elapsedSeconds: Number(myResult.elapsed_seconds), mistakes: Number(myResult.mistakes),
+        ratingBefore: myResult.rating_before === null ? null : Number(myResult.rating_before),
+        ratingAfter: myResult.rating_after === null ? null : Number(myResult.rating_after),
+        ratingChange: myResult.rating_change === null ? null : Number(myResult.rating_change),
+      } : null,
+      bothFinished: hasFinished && Boolean(opponentResult),
+    }});
+  } catch (error) {
+    console.error("Match lookup failed:", error);
+    res.status(500).json({ error: "Could not load this match." });
+  }
+});
+
+app.post("/api/matches/:id/finish", requireAuth, async (req, res) => {
+  if (!databaseRequired(res)) return;
+  const matchId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!matchId || !/^\\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
+  const parsed = matchFinishSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Submit a completed Sudoku grid to finish the race." });
+  const user = res.locals.authUser as AuthUser;
+  const client = await pool!.connect();
+  try {
+    await ensureMatchSchema();
+    await client.query("BEGIN");
+    const found = await client.query(
+      "SELECT id,player_one_id,player_two_id,puzzle,winner_user_id,started_at,state FROM sudoku_matches WHERE id=$1 FOR UPDATE",
+      [matchId],
+    );
+    if (!found.rowCount) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Match not found." }); }
+    const match = found.rows[0] as any;
+    const oneId = String(match.player_one_id), twoId = String(match.player_two_id);
+    if (user.id !== oneId && user.id !== twoId) {
+      await client.query("ROLLBACK"); return res.status(403).json({ error: "You are not part of this match." });
+    }
+    if (!isValidMatchSolution(parsed.data.grid, match.puzzle)) {
+      await client.query("ROLLBACK"); return res.status(400).json({ error: "That grid is not a valid completed solution for this puzzle." });
+    }
+    let mine = await client.query(
+      "SELECT outcome,elapsed_seconds,mistakes,rating_before,rating_after,rating_change FROM sudoku_match_results WHERE match_id=$1 AND user_id=$2",
+      [matchId,user.id],
+    );
+    if (!mine.rowCount) {
+      if (match.state === "finished") { await client.query("ROLLBACK"); return res.status(409).json({ error: "This match has already closed." }); }
+      const first = match.winner_user_id === null;
+      const elapsed = await client.query(
+        "SELECT GREATEST(1,FLOOR(EXTRACT(EPOCH FROM (NOW()-$1::timestamptz)))::integer) AS seconds",
+        [match.started_at],
+      );
+      await client.query(
+        "INSERT INTO sudoku_match_results(match_id,user_id,elapsed_seconds,mistakes,outcome) VALUES ($1,$2,$3,$4,$5)",
+        [matchId,user.id,elapsed.rows[0]!.seconds,parsed.data.mistakes,first ? "win" : "loss"],
+      );
+      if (first) await client.query("UPDATE sudoku_matches SET winner_user_id=$2 WHERE id=$1", [matchId,user.id]);
+    }
+
+    const results = await client.query("SELECT user_id,outcome FROM sudoku_match_results WHERE match_id=$1", [matchId]);
+    if (results.rowCount === 2 && match.state !== "finished") {
+      await client.query(
+        "INSERT INTO sudoku_match_ratings(user_id) VALUES ($1),($2) ON CONFLICT DO NOTHING",
+        [oneId,twoId],
+      );
+      const ratings = await client.query(
+        "SELECT user_id,rating FROM sudoku_match_ratings WHERE user_id=ANY($1::bigint[]) ORDER BY user_id FOR UPDATE",
+        [[oneId,twoId]],
+      );
+      const one = ratings.rows.find((r) => String(r.user_id) === oneId)!;
+      const two = ratings.rows.find((r) => String(r.user_id) === twoId)!;
+      const winnerId = String(match.winner_user_id ?? results.rows.find((r) => r.outcome === "win")?.user_id);
+      const deltaOne = matchEloDelta(Number(one.rating),Number(two.rating),winnerId === oneId ? 1 : 0);
+      const deltaTwo = -deltaOne;
+      const loserId = winnerId === oneId ? twoId : oneId;
+      await client.query(
+        `UPDATE sudoku_match_ratings SET rating=GREATEST(100,rating+$2),
+          wins=wins+CASE WHEN user_id=$3 THEN 1 ELSE 0 END,
+          losses=losses+CASE WHEN user_id=$4 THEN 1 ELSE 0 END,updated_at=NOW() WHERE user_id=$1`,
+        [oneId,deltaOne,winnerId,loserId],
+      );
+      await client.query(
+        `UPDATE sudoku_match_ratings SET rating=GREATEST(100,rating+$2),
+          wins=wins+CASE WHEN user_id=$3 THEN 1 ELSE 0 END,
+          losses=losses+CASE WHEN user_id=$4 THEN 1 ELSE 0 END,updated_at=NOW() WHERE user_id=$1`,
+        [twoId,deltaTwo,winnerId,loserId],
+      );
+      await client.query(
+        `UPDATE sudoku_match_results SET
+          rating_before=CASE WHEN user_id=$1 THEN $3 ELSE $4 END,
+          rating_after=CASE WHEN user_id=$1 THEN $3+$5 ELSE $4+$6 END,
+          rating_change=CASE WHEN user_id=$1 THEN $5 ELSE $6 END
+         WHERE match_id=$2`,
+        [oneId,matchId,Number(one.rating),Number(two.rating),deltaOne,deltaTwo],
+      );
+      await client.query("UPDATE sudoku_matches SET state='finished',completed_at=NOW() WHERE id=$1", [matchId]);
+    }
+    mine = await client.query(
+      "SELECT outcome,elapsed_seconds,mistakes,rating_before,rating_after,rating_change FROM sudoku_match_results WHERE match_id=$1 AND user_id=$2",
+      [matchId,user.id],
+    );
+    await client.query("COMMIT");
+    const result = mine.rows[0];
+    res.json({ result: {
+      outcome: result.outcome, elapsedSeconds: Number(result.elapsed_seconds), mistakes: Number(result.mistakes),
+      ratingBefore: result.rating_before === null ? null : Number(result.rating_before),
+      ratingAfter: result.rating_after === null ? null : Number(result.rating_after),
+      ratingChange: result.rating_change === null ? null : Number(result.rating_change),
+    }, ratingPending: result.rating_change === null });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    console.error("Match finish failed:", error);
+    res.status(500).json({ error: "Could not submit your match result." });
+  } finally { client.release(); }
+});
+
+app.get("/api/matches/:id/chat", requireAuth, async (req, res) => {
+  if (!databaseRequired(res)) return;
+  const matchId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!matchId || !/^\\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
+  const user = res.locals.authUser as AuthUser;
+  try {
+    await ensureMatchSchema();
+    const member = await pool!.query("SELECT id FROM sudoku_matches WHERE id=$1 AND (player_one_id=$2 OR player_two_id=$2)", [matchId,user.id]);
+    if (!member.rowCount) return res.status(404).json({ error: "Match chat not found." });
+    const messages = await pool!.query(
+      `SELECT messages.id,messages.user_id,users.name AS author,messages.body,messages.created_at
+       FROM (SELECT id,user_id,body,created_at FROM sudoku_match_messages WHERE match_id=$1 ORDER BY id DESC LIMIT 80) messages
+       JOIN auth_users users ON users.id=messages.user_id ORDER BY messages.id ASC`,
+      [matchId],
+    );
+    res.json({ messages: messages.rows });
+  } catch (error) {
+    console.error("Match chat lookup failed:", error);
+    res.status(500).json({ error: "Could not load the match chat." });
+  }
+});
+
+app.post("/api/matches/:id/chat", requireAuth, async (req, res) => {
+  if (!databaseRequired(res)) return;
+  const matchId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!matchId || !/^\\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
+  const parsed = matchChatSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Messages must contain 1 to 280 characters." });
+  const user = res.locals.authUser as AuthUser;
+  try {
+    await ensureMatchSchema();
+    const member = await pool!.query("SELECT id FROM sudoku_matches WHERE id=$1 AND (player_one_id=$2 OR player_two_id=$2)", [matchId,user.id]);
+    if (!member.rowCount) return res.status(404).json({ error: "Match chat not found." });
+    const inserted = await pool!.query(
+      "INSERT INTO sudoku_match_messages(match_id,user_id,body) VALUES ($1,$2,$3) RETURNING id,user_id,body,created_at",
+      [matchId,user.id,parsed.data.message],
+    );
+    res.status(201).json({ message: { ...inserted.rows[0], author:user.name } });
+  } catch (error) {
+    console.error("Sending match chat failed:", error);
+    res.status(500).json({ error: "Could not send your message." });
+  }
+});
+
+
 app.listen(port, () => {
   console.log(`SUDOKU STUDIO API listening on http://localhost:${port}`);
   if (pool) {
