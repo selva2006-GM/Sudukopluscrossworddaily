@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Clock3, Crown, LoaderCircle, LogIn, MessageCircle, RefreshCw, Send, ShieldCheck, Swords, Trophy, UserRound, XCircle } from "lucide-react";
+import { Clock3, LoaderCircle, LogIn, MessageCircle, RefreshCw, Send, ShieldCheck, Swords, Trophy, XCircle } from "lucide-react";
 import { getConflicts, isComplete, type Grid } from "../../../packages/sudoku/src/index";
 
 type MatchUser = { id: string; name: string; email: string };
@@ -318,7 +318,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
         {match.result && <div className={`match-result-banner ${match.result.outcome === "win" ? "won" : "lost"}`}>
           <Trophy size={21}/><div><b>{match.result.outcome === "win" ? "You won the race!" : "Your opponent finished first."}</b>
             <span>{match.result.ratingChange === null ? "Match result recorded. Rating will update when both players have finished." : `Match Rating ${match.result.ratingChange > 0 ? "+" : ""}${match.result.ratingChange} · now ${match.result.ratingAfter}`}</span>
-            {match.bothFinished && <small>Both players finished · your time ${formatMatchTime(match.result.elapsedSeconds)"} · ${match.result.mistakes} mistakes</small>}
+            {match.bothFinished && <small>Both players finished · your time ${formatMatchTime(match.result.elapsedSeconds)} · ${match.result.mistakes} mistakes</small>}
           </div>
         </div>}
       </section>
