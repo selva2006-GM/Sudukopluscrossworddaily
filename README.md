@@ -65,6 +65,8 @@ For deployment, configure `DATABASE_URL` and `CLIENT_ORIGIN` in the API host's e
 - Open **1 vs 1** and choose **Find an opponent**. Matchmaking pairs players using their current Match Ratings and creates one medium puzzle shared by both boards.
 - The first player to submit a complete, valid solution is recorded as the winner. That player sees the win immediately. The other player's API response intentionally hides the opponent's finished state and winner until they submit their own completed grid.
 - Each match has a private chat room. Messages are stored in Neon and refreshed while the match is open.
+- Players can enter digits with the number buttons or keyboard keys `1`–`9`; `Backspace` and `Delete` erase the selected cell. Players can resign after confirming; resignation awards the opponent a win.
+- Each match has a server-enforced **20-minute time limit**. A player who has already solved before the deadline wins when time expires; if neither player solves, the match is a draw. The deadline is stored in Neon and checked by the API, not trusted to the browser clock.
 - Match Rating is separate from the solo puzzle leaderboard. New players start at **1200**; a chess-style Elo calculation with K=32 updates both ratings when both players have finished. This delay prevents the second player from inferring the result from a rating change before completing their own race.
 - Match puzzle generation and final grid validation happen on the API. The solution is not returned to either browser.
 
