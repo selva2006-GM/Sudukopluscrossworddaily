@@ -840,12 +840,20 @@ app.get("/api/community/puzzles", async (req, res) => {
     await ensureSchema();
     const requestedLimit = Number(req.query.limit ?? 60);
     const limit = Number.isFinite(requestedLimit) ? Math.min(Math.max(Math.floor(requestedLimit), 1), 100) : 60;
+    const user = await getAuthenticatedUser(req).catch(() => null);
     const result = await pool!.query(
-      `SELECT id, title, author, difficulty, puzzle, solution, plays, created_at
-       FROM community_puzzles
-       ORDER BY created_at DESC
+      `SELECT
+         puzzles.id, puzzles.title, puzzles.author, puzzles.difficulty, puzzles.category,
+         puzzles.note, puzzles.puzzle, puzzles.solution, puzzles.plays, puzzles.solves,
+         puzzles.likes, puzzles.created_at,
+         EXISTS (
+           SELECT 1 FROM community_puzzle_likes AS my_like
+           WHERE my_like.puzzle_id = puzzles.id AND my_like.user_id = $2
+         ) AS liked_by_me
+       FROM community_puzzles AS puzzles
+       ORDER BY puzzles.created_at DESC
        LIMIT $1`,
-      [limit],
+      [limit, user?.id ?? null],
     );
     res.json({ puzzles: result.rows });
   } catch (error) {
@@ -864,7 +872,7 @@ app.post("/api/community/puzzles", requireAuth, async (req, res) => {
     });
   }
 
-  const { title, difficulty, puzzle, solution } = parsed.data;
+  const { title, note, difficulty, puzzle, solution } = parsed.data;
   const authUser = res.locals.authUser as AuthUser;
   if (!isSolvedGrid(solution)) {
     return res.status(400).json({ error: "The submitted solution is not a valid completed Sudoku grid." });
@@ -881,16 +889,34 @@ app.post("/api/community/puzzles", requireAuth, async (req, res) => {
     return res.status(400).json({ error: "The puzzle must have exactly one valid solution before it can be shared." });
   }
 
+  const puzzleHash = puzzleFingerprint(puzzle);
+  const category = derivePuzzleCategory(puzzle);
   try {
     await ensureSchema();
+    const duplicate = await pool!.query(
+      "SELECT id, title FROM community_puzzles WHERE puzzle_hash = $1 LIMIT 1",
+      [puzzleHash],
+    );
+    if (duplicate.rowCount) {
+      return res.status(409).json({
+        code: "DUPLICATE_PUZZLE",
+        error: `This exact puzzle is already in the library as “${duplicate.rows[0]!.title}”. Try sharing a different grid.`,
+      });
+    }
+
     const result = await pool!.query(
-      `INSERT INTO community_puzzles (title, author, difficulty, puzzle, solution, owner_id)
-       VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6)
-       RETURNING id, title, author, difficulty, puzzle, solution, plays, created_at`,
-      [title, authUser.name, difficulty, JSON.stringify(puzzle), JSON.stringify(solution), authUser.id],
+      `INSERT INTO community_puzzles
+         (title, author, difficulty, category, note, puzzle, solution, puzzle_hash, owner_id)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)
+       RETURNING id, title, author, difficulty, category, note, puzzle, solution,
+                 plays, solves, likes, created_at`,
+      [title, authUser.name, difficulty, category, note, JSON.stringify(puzzle), JSON.stringify(solution), puzzleHash, authUser.id],
     );
     res.status(201).json({ puzzle: result.rows[0] });
   } catch (error) {
+    if ((error as { code?: string }).code === "23505") {
+      return res.status(409).json({ code: "DUPLICATE_PUZZLE", error: "This puzzle has already been shared. Duplicate grids are not added to the library." });
+    }
     console.error("Publishing puzzle failed:", error);
     res.status(500).json({ error: "Could not publish the puzzle. Check your database connection." });
   }
@@ -898,7 +924,7 @@ app.post("/api/community/puzzles", requireAuth, async (req, res) => {
 
 app.post("/api/community/puzzles/:id/play", async (req, res) => {
   if (!databaseRequired(res)) return;
-  if (!/^\d+$/.test(req.params.id)) {
+  if (!/^\\d+$/.test(req.params.id)) {
     return res.status(400).json({ error: "Invalid puzzle id." });
   }
   try {
@@ -915,6 +941,76 @@ app.post("/api/community/puzzles/:id/play", async (req, res) => {
   }
 });
 
+app.post("/api/community/puzzles/:id/like", requireAuth, async (req, res) => {
+  if (!databaseRequired(res)) return;
+  if (!/^\\d+$/.test(req.params.id)) return res.status(400).json({ error: "Invalid puzzle id." });
+  const user = res.locals.authUser as AuthUser;
+  const client = await pool!.connect();
+  try {
+    await client.query("BEGIN");
+    const puzzleResult = await client.query(
+      "SELECT id FROM community_puzzles WHERE id = $1 FOR UPDATE",
+      [req.params.id],
+    );
+    if (!puzzleResult.rowCount) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "Puzzle not found." });
+    }
+    const existing = await client.query(
+      "SELECT 1 FROM community_puzzle_likes WHERE puzzle_id = $1 AND user_id = $2",
+      [req.params.id, user.id],
+    );
+    let liked: boolean;
+    if (existing.rowCount) {
+      await client.query("DELETE FROM community_puzzle_likes WHERE puzzle_id = $1 AND user_id = $2", [req.params.id, user.id]);
+      await client.query("UPDATE community_puzzles SET likes = GREATEST(likes - 1, 0) WHERE id = $1", [req.params.id]);
+      liked = false;
+    } else {
+      await client.query(
+        "INSERT INTO community_puzzle_likes (puzzle_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        [req.params.id, user.id],
+      );
+      await client.query("UPDATE community_puzzles SET likes = likes + 1 WHERE id = $1", [req.params.id]);
+      liked = true;
+    }
+    const count = await client.query("SELECT likes FROM community_puzzles WHERE id = $1", [req.params.id]);
+    await client.query("COMMIT");
+    res.json({ liked, likes: count.rows[0]!.likes });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    console.error("Puzzle like toggle failed:", error);
+    res.status(500).json({ error: "Could not update your like. Please try again." });
+  } finally {
+    client.release();
+  }
+});
+
+app.post("/api/community/puzzles/:id/solve", requireAuth, async (req, res) => {
+  if (!databaseRequired(res)) return;
+  if (!/^\\d+$/.test(req.params.id)) return res.status(400).json({ error: "Invalid puzzle id." });
+  const user = res.locals.authUser as AuthUser;
+  try {
+    const inserted = await pool!.query(
+      `INSERT INTO community_puzzle_solves (puzzle_id, user_id)
+       VALUES ($1, $2)
+       ON CONFLICT DO NOTHING
+       RETURNING puzzle_id`,
+      [req.params.id, user.id],
+    );
+    if (inserted.rowCount) {
+      await pool!.query("UPDATE community_puzzles SET solves = solves + 1 WHERE id = $1", [req.params.id]);
+    }
+    const result = await pool!.query(
+      "SELECT solves FROM community_puzzles WHERE id = $1",
+      [req.params.id],
+    );
+    if (!result.rowCount) return res.status(404).json({ error: "Puzzle not found." });
+    res.json({ solved: Boolean(inserted.rowCount), solves: result.rows[0]!.solves });
+  } catch (error) {
+    console.error("Community solve count failed:", error);
+    res.status(500).json({ error: "Could not record this solve." });
+  }
+});
 
 app.get("/api/leaderboard", async (req, res) => {
   if (!databaseRequired(res)) return;
@@ -927,25 +1023,44 @@ app.get("/api/leaderboard", async (req, res) => {
   try {
     await ensureSchema();
     const result = await pool!.query(
-      `WITH personal_bests AS (
+      `WITH scored AS (
          SELECT
            scores.user_id,
            users.name,
            scores.difficulty,
            scores.elapsed_seconds,
+           scores.total_seconds,
+           scores.paused_seconds,
+           scores.pause_count,
+           scores.resume_count,
            scores.mistakes,
+           scores.hints_used,
+           scores.source_type,
            scores.completed_at,
-           ROW_NUMBER() OVER (
-             PARTITION BY scores.user_id, scores.difficulty
-             ORDER BY scores.elapsed_seconds ASC, scores.mistakes ASC, scores.completed_at ASC
-           ) AS personal_rank
+           (
+             scores.total_seconds
+             + scores.pause_count * 15
+             + scores.resume_count * 5
+             + scores.mistakes * 45
+             + scores.hints_used * 90
+           )::numeric AS performance_score
          FROM leaderboard_scores AS scores
          INNER JOIN auth_users AS users ON users.id = scores.user_id
+       ),
+       personal_bests AS (
+         SELECT *,
+           ROW_NUMBER() OVER (
+             PARTITION BY user_id, difficulty
+             ORDER BY performance_score ASC, elapsed_seconds ASC, completed_at ASC
+           ) AS personal_rank
+         FROM scored
        )
-       SELECT name, difficulty, elapsed_seconds, mistakes, completed_at
+       SELECT name, difficulty, elapsed_seconds, total_seconds, paused_seconds,
+              pause_count, resume_count, mistakes, hints_used, source_type,
+              performance_score, completed_at
        FROM personal_bests
        WHERE personal_rank = 1 AND ($1::text IS NULL OR difficulty = $1)
-       ORDER BY elapsed_seconds ASC, mistakes ASC, completed_at ASC
+       ORDER BY performance_score ASC, elapsed_seconds ASC, mistakes ASC, hints_used ASC
        LIMIT 100`,
       [difficulty],
     );
@@ -962,21 +1077,47 @@ app.post("/api/leaderboard/scores", requireAuth, async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "The puzzle result is invalid. Please finish the puzzle and try again." });
   }
+  if (parsed.data.totalSeconds < parsed.data.elapsedSeconds
+      || parsed.data.totalSeconds < parsed.data.pausedSeconds) {
+    return res.status(400).json({ error: "The total time must include both active and paused time." });
+  }
 
   const user = res.locals.authUser as AuthUser;
   try {
     const result = await pool!.query(
-      `INSERT INTO leaderboard_scores (user_id, difficulty, elapsed_seconds, mistakes, puzzle_title)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, difficulty, elapsed_seconds, mistakes, puzzle_title, completed_at`,
-      [user.id, parsed.data.difficulty, parsed.data.elapsedSeconds, parsed.data.mistakes, parsed.data.puzzleTitle],
+      `INSERT INTO leaderboard_scores
+         (user_id, difficulty, elapsed_seconds, total_seconds, paused_seconds,
+          pause_count, resume_count, mistakes, hints_used, puzzle_title,
+          source_type, source_puzzle_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       RETURNING id, difficulty, elapsed_seconds, total_seconds, paused_seconds,
+                 pause_count, resume_count, mistakes, hints_used, puzzle_title,
+                 source_type, source_puzzle_id, completed_at`,
+      [
+        user.id,
+        parsed.data.difficulty,
+        parsed.data.elapsedSeconds,
+        parsed.data.totalSeconds,
+        parsed.data.pausedSeconds,
+        parsed.data.pauseCount,
+        parsed.data.resumeCount,
+        parsed.data.mistakes,
+        parsed.data.hintsUsed,
+        parsed.data.puzzleTitle,
+        parsed.data.sourceType,
+        parsed.data.sourcePuzzleId ?? null,
+      ],
     );
-    res.status(201).json({ score: result.rows[0], message: "Your result has been added to the leaderboard." });
+    res.status(201).json({
+      score: result.rows[0],
+      message: "Your full result has been added to the leaderboard.",
+    });
   } catch (error) {
     console.error("Leaderboard score save failed:", error);
     res.status(500).json({ error: "Could not save your result. Please try again." });
   }
 });
+
 
 app.listen(port, () => {
   console.log(`SUDOKU STUDIO API listening on http://localhost:${port}`);
