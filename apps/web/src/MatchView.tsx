@@ -250,6 +250,10 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
       const target = event.target;
       if (target instanceof HTMLElement &&
           (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      const activeElement = document.activeElement;
+      if (activeElement instanceof HTMLElement &&
+          activeElement !== document.body &&
+          !activeElement.closest(".match-sudoku-board, .match-number-pad")) return;
       if (/^[1-9]$/.test(event.key)) {
         event.preventDefault();
         enterDigit(Number(event.key));
