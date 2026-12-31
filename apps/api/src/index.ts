@@ -45,6 +45,7 @@ const solutionSchema = z.array(
 
 const publishSchema = z.object({
   title: z.string().trim().min(3).max(60),
+  note: z.string().trim().max(500).default(""),
   difficulty: z.enum(["easy", "medium", "hard", "expert"]),
   puzzle: gridSchema,
   solution: solutionSchema,
@@ -53,8 +54,15 @@ const publishSchema = z.object({
 const leaderboardScoreSchema = z.object({
   difficulty: z.enum(["easy", "medium", "hard", "expert"]),
   elapsedSeconds: z.number().int().min(1).max(86_400),
+  totalSeconds: z.number().int().min(1).max(172_800),
+  pausedSeconds: z.number().int().min(0).max(86_400),
+  pauseCount: z.number().int().min(0).max(10_000),
+  resumeCount: z.number().int().min(0).max(10_000),
   mistakes: z.number().int().min(0).max(10_000),
+  hintsUsed: z.number().int().min(0).max(1_000),
   puzzleTitle: z.string().trim().min(1).max(60).default("Sudoku puzzle"),
+  sourceType: z.enum(["standard", "daily", "community"]).default("standard"),
+  sourcePuzzleId: z.number().int().positive().nullable().optional(),
 });
 
 const registerSchema = z.object({
@@ -79,6 +87,36 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[character] ?? character);
+}
+
+function puzzleFingerprint(grid: number[][]): string {
+  const canonical = grid.map((row) => row.map((value) => Number(value) || 0).join("")).join("");
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+function derivePuzzleCategory(grid: number[][]): string {
+  const clues = grid.flat().filter((value) => Number(value) > 0).length;
+  if (clues >= 40) return "Warm-up";
+  if (clues >= 34) return "Beginner";
+  if (clues >= 29) return "Classic";
+  if (clues >= 25) return "Advanced";
+  return "Expert challenge";
+}
+
+function leaderboardPenaltySeconds(score: {
+  elapsed_seconds: number;
+  paused_seconds: number;
+  pause_count: number;
+  resume_count: number;
+  mistakes: number;
+  hints_used: number;
+}): number {
+  return score.elapsed_seconds
+    + score.paused_seconds * 0.5
+    + score.pause_count * 15
+    + score.resume_count * 5
+    + score.mistakes * 45
+    + score.hints_used * 90;
 }
 
 async function sendResendEmail(input: { to: string; subject: string; html: string; text: string; idempotencyKey: string }): Promise<void> {
@@ -333,80 +371,155 @@ let schemaPromise: Promise<void> | null = null;
 async function ensureSchema(): Promise<void> {
   if (!pool) throw new Error("DATABASE_NOT_CONFIGURED");
   if (!schemaPromise) {
-    schemaPromise = pool.query(`
-      CREATE TABLE IF NOT EXISTS auth_users (
-        id BIGSERIAL PRIMARY KEY,
-        name VARCHAR(32) NOT NULL,
-        email VARCHAR(255) NOT NULL,
-        password_hash TEXT NOT NULL,
-        email_verified_at TIMESTAMPTZ,
-        email_verification_sent_at TIMESTAMPTZ,
-        password_reset_sent_at TIMESTAMPTZ,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
-      ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email_verification_sent_at TIMESTAMPTZ;
-      ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ;
-      CREATE UNIQUE INDEX IF NOT EXISTS auth_users_email_unique_idx
-        ON auth_users (LOWER(email));
+    schemaPromise = (async () => {
+      await pool!.query(`
+        CREATE TABLE IF NOT EXISTS auth_users (
+          id BIGSERIAL PRIMARY KEY,
+          name VARCHAR(32) NOT NULL,
+          email VARCHAR(255) NOT NULL,
+          password_hash TEXT NOT NULL,
+          email_verified_at TIMESTAMPTZ,
+          email_verification_sent_at TIMESTAMPTZ,
+          password_reset_sent_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+        ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email_verification_sent_at TIMESTAMPTZ;
+        ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ;
+        CREATE UNIQUE INDEX IF NOT EXISTS auth_users_email_unique_idx ON auth_users (LOWER(email));
 
-      CREATE TABLE IF NOT EXISTS auth_verification_tokens (
-        token_hash CHAR(64) PRIMARY KEY,
-        user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
-        expires_at TIMESTAMPTZ NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS auth_verification_tokens_user_idx ON auth_verification_tokens(user_id);
+        CREATE TABLE IF NOT EXISTS auth_verification_tokens (
+          token_hash CHAR(64) PRIMARY KEY,
+          user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+          expires_at TIMESTAMPTZ NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS auth_verification_tokens_user_idx ON auth_verification_tokens(user_id);
 
-      CREATE TABLE IF NOT EXISTS password_reset_tokens (
-        token_hash CHAR(64) PRIMARY KEY,
-        user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
-        expires_at TIMESTAMPTZ NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS password_reset_tokens_user_idx ON password_reset_tokens(user_id);
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+          token_hash CHAR(64) PRIMARY KEY,
+          user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+          expires_at TIMESTAMPTZ NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS password_reset_tokens_user_idx ON password_reset_tokens(user_id);
 
-      CREATE TABLE IF NOT EXISTS auth_sessions (
-        token_hash CHAR(64) PRIMARY KEY,
-        user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
-        expires_at TIMESTAMPTZ NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx
-        ON auth_sessions (expires_at);
+        CREATE TABLE IF NOT EXISTS auth_sessions (
+          token_hash CHAR(64) PRIMARY KEY,
+          user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+          expires_at TIMESTAMPTZ NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
 
-      CREATE TABLE IF NOT EXISTS community_puzzles (
-        id BIGSERIAL PRIMARY KEY,
-        title VARCHAR(60) NOT NULL,
-        author VARCHAR(32) NOT NULL DEFAULT 'Guest',
-        difficulty VARCHAR(10) NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard', 'expert')),
-        puzzle JSONB NOT NULL,
-        solution JSONB NOT NULL,
-        plays INTEGER NOT NULL DEFAULT 0 CHECK (plays >= 0),
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        owner_id BIGINT REFERENCES auth_users(id) ON DELETE SET NULL
-      );
-      ALTER TABLE community_puzzles
-        ADD COLUMN IF NOT EXISTS owner_id BIGINT REFERENCES auth_users(id) ON DELETE SET NULL;
-      CREATE INDEX IF NOT EXISTS community_puzzles_created_at_idx
-        ON community_puzzles (created_at DESC);
-      CREATE INDEX IF NOT EXISTS community_puzzles_owner_idx
-        ON community_puzzles (owner_id);
+        CREATE TABLE IF NOT EXISTS community_puzzles (
+          id BIGSERIAL PRIMARY KEY,
+          title VARCHAR(60) NOT NULL,
+          author VARCHAR(32) NOT NULL DEFAULT 'Guest',
+          difficulty VARCHAR(10) NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard', 'expert')),
+          category VARCHAR(30) NOT NULL DEFAULT 'Classic',
+          note VARCHAR(500) NOT NULL DEFAULT '',
+          puzzle JSONB NOT NULL,
+          solution JSONB NOT NULL,
+          puzzle_hash CHAR(64),
+          plays INTEGER NOT NULL DEFAULT 0 CHECK (plays >= 0),
+          solves INTEGER NOT NULL DEFAULT 0 CHECK (solves >= 0),
+          likes INTEGER NOT NULL DEFAULT 0 CHECK (likes >= 0),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          owner_id BIGINT REFERENCES auth_users(id) ON DELETE SET NULL
+        );
+        ALTER TABLE community_puzzles ADD COLUMN IF NOT EXISTS owner_id BIGINT REFERENCES auth_users(id) ON DELETE SET NULL;
+        ALTER TABLE community_puzzles ADD COLUMN IF NOT EXISTS category VARCHAR(30) NOT NULL DEFAULT 'Classic';
+        ALTER TABLE community_puzzles ADD COLUMN IF NOT EXISTS note VARCHAR(500) NOT NULL DEFAULT '';
+        ALTER TABLE community_puzzles ADD COLUMN IF NOT EXISTS puzzle_hash CHAR(64);
+        ALTER TABLE community_puzzles ADD COLUMN IF NOT EXISTS solves INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE community_puzzles ADD COLUMN IF NOT EXISTS likes INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX IF NOT EXISTS community_puzzles_created_at_idx ON community_puzzles(created_at DESC);
+        CREATE INDEX IF NOT EXISTS community_puzzles_owner_idx ON community_puzzles(owner_id);
 
-      CREATE TABLE IF NOT EXISTS leaderboard_scores (
-        id BIGSERIAL PRIMARY KEY,
-        user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
-        difficulty VARCHAR(10) NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard', 'expert')),
-        elapsed_seconds INTEGER NOT NULL CHECK (elapsed_seconds > 0 AND elapsed_seconds <= 86400),
-        mistakes INTEGER NOT NULL DEFAULT 0 CHECK (mistakes >= 0),
-        puzzle_title VARCHAR(60) NOT NULL DEFAULT 'Sudoku puzzle',
-        completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        CREATE TABLE IF NOT EXISTS leaderboard_scores (
+          id BIGSERIAL PRIMARY KEY,
+          user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+          difficulty VARCHAR(10) NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard', 'expert')),
+          elapsed_seconds INTEGER NOT NULL CHECK (elapsed_seconds > 0 AND elapsed_seconds <= 86400),
+          total_seconds INTEGER NOT NULL DEFAULT 0 CHECK (total_seconds >= 0),
+          paused_seconds INTEGER NOT NULL DEFAULT 0 CHECK (paused_seconds >= 0),
+          pause_count INTEGER NOT NULL DEFAULT 0 CHECK (pause_count >= 0),
+          resume_count INTEGER NOT NULL DEFAULT 0 CHECK (resume_count >= 0),
+          mistakes INTEGER NOT NULL DEFAULT 0 CHECK (mistakes >= 0),
+          hints_used INTEGER NOT NULL DEFAULT 0 CHECK (hints_used >= 0),
+          puzzle_title VARCHAR(60) NOT NULL DEFAULT 'Sudoku puzzle',
+          source_type VARCHAR(12) NOT NULL DEFAULT 'standard',
+          source_puzzle_id BIGINT REFERENCES community_puzzles(id) ON DELETE SET NULL,
+          completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        ALTER TABLE leaderboard_scores ADD COLUMN IF NOT EXISTS total_seconds INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE leaderboard_scores ADD COLUMN IF NOT EXISTS paused_seconds INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE leaderboard_scores ADD COLUMN IF NOT EXISTS pause_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE leaderboard_scores ADD COLUMN IF NOT EXISTS resume_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE leaderboard_scores ADD COLUMN IF NOT EXISTS hints_used INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE leaderboard_scores ADD COLUMN IF NOT EXISTS source_type VARCHAR(12) NOT NULL DEFAULT 'standard';
+        ALTER TABLE leaderboard_scores ADD COLUMN IF NOT EXISTS source_puzzle_id BIGINT REFERENCES community_puzzles(id) ON DELETE SET NULL;
+        UPDATE leaderboard_scores SET total_seconds = elapsed_seconds WHERE total_seconds = 0;
+        CREATE INDEX IF NOT EXISTS leaderboard_scores_user_level_idx ON leaderboard_scores(user_id, difficulty, elapsed_seconds, mistakes);
+        CREATE INDEX IF NOT EXISTS leaderboard_scores_completed_at_idx ON leaderboard_scores(completed_at DESC);
+      `);
+
+      // Backfill fingerprints and automatic categories for puzzles that predate this migration.
+      const legacyPuzzles = await pool!.query(
+        "SELECT id, puzzle FROM community_puzzles WHERE puzzle_hash IS NULL OR category = 'Classic'",
       );
-      CREATE INDEX IF NOT EXISTS leaderboard_scores_user_level_idx
-        ON leaderboard_scores (user_id, difficulty, elapsed_seconds, mistakes);
-      CREATE INDEX IF NOT EXISTS leaderboard_scores_completed_at_idx
-        ON leaderboard_scores (completed_at DESC);
-    `).then(() => undefined).catch((error: unknown) => {
+      for (const row of legacyPuzzles.rows as Array<{ id: string | number; puzzle: number[][] }>) {
+        await pool!.query(
+          "UPDATE community_puzzles SET puzzle_hash = COALESCE(puzzle_hash, $2), category = $3 WHERE id = $1",
+          [row.id, puzzleFingerprint(row.puzzle), derivePuzzleCategory(row.puzzle)],
+        );
+      }
+
+      // Keep the oldest copy and combine its public counters before deleting older duplicates.
+      await pool!.query(`
+        WITH duplicate_totals AS (
+          SELECT puzzle_hash, MIN(id) AS keeper_id,
+                 SUM(plays)::integer AS total_plays,
+                 SUM(solves)::integer AS total_solves,
+                 SUM(likes)::integer AS total_likes
+          FROM community_puzzles
+          WHERE puzzle_hash IS NOT NULL
+          GROUP BY puzzle_hash
+          HAVING COUNT(*) > 1
+        )
+        UPDATE community_puzzles AS keeper
+        SET plays = duplicate_totals.total_plays,
+            solves = duplicate_totals.total_solves,
+            likes = duplicate_totals.total_likes
+        FROM duplicate_totals
+        WHERE keeper.id = duplicate_totals.keeper_id
+      `);
+      await pool!.query(`
+        DELETE FROM community_puzzles AS duplicate
+        USING community_puzzles AS keeper
+        WHERE duplicate.puzzle_hash = keeper.puzzle_hash
+          AND duplicate.id > keeper.id
+      `);
+      await pool!.query("CREATE UNIQUE INDEX IF NOT EXISTS community_puzzles_puzzle_hash_unique_idx ON community_puzzles(puzzle_hash)");
+
+      await pool!.query(`
+        CREATE TABLE IF NOT EXISTS community_puzzle_likes (
+          puzzle_id BIGINT NOT NULL REFERENCES community_puzzles(id) ON DELETE CASCADE,
+          user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (puzzle_id, user_id)
+        );
+        CREATE TABLE IF NOT EXISTS community_puzzle_solves (
+          puzzle_id BIGINT NOT NULL REFERENCES community_puzzles(id) ON DELETE CASCADE,
+          user_id BIGINT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+          solved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (puzzle_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS community_puzzle_likes_user_idx ON community_puzzle_likes(user_id);
+        CREATE INDEX IF NOT EXISTS community_puzzle_solves_user_idx ON community_puzzle_solves(user_id);
+      `);
+    })().catch((error: unknown) => {
       schemaPromise = null;
       throw error;
     });
