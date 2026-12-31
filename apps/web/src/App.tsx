@@ -5,10 +5,11 @@ import { scanSudoku } from "./services/ocr";
 import PuzzleSelectView from "./PuzzleSelectView";
 import LearnView from "./LearnView";
 import LeaderboardView from "./LeaderboardView";
+import MatchView from "./MatchView";
 
 type Notes = Record<string, number[]>;
 type Snapshot = { grid: Grid; notes: Notes };
-type AppView = "play" | "select" | "learn" | "leaderboard" | "daily" | "community";
+type AppView = "play" | "select" | "learn" | "leaderboard" | "daily" | "community" | "matches";
 type AuthUser = { id: string; name: string; email: string };
 type AuthMode = "login" | "register" | "verify" | "forgot" | "reset";
 type CommunityPuzzle = {
@@ -972,6 +973,7 @@ export default function App() {
         <button className={activeView === "select" ? "active" : ""} aria-current={activeView === "select" ? "page" : undefined} onClick={() => setActiveView("select")}>Puzzles</button>
         <button className={activeView === "learn" ? "active" : ""} aria-current={activeView === "learn" ? "page" : undefined} onClick={() => setActiveView("learn")}>Learn</button>
         <button className={activeView === "leaderboard" ? "active" : ""} aria-current={activeView === "leaderboard" ? "page" : undefined} onClick={() => setActiveView("leaderboard")}>Ranks</button>
+        <button className={activeView === "matches" ? "active" : ""} aria-current={activeView === "matches" ? "page" : undefined} onClick={() => setActiveView("matches")}>1 vs 1</button>
         <button className={activeView === "daily" ? "active" : ""} aria-current={activeView === "daily" ? "page" : undefined} onClick={() => setActiveView("daily")}>Daily</button>
         <button className={activeView === "community" ? "active" : ""} aria-current={activeView === "community" ? "page" : undefined} onClick={() => setActiveView("community")}>Community</button>
       </nav>
@@ -991,9 +993,9 @@ export default function App() {
 
     <section className="hero">
       <div>
-        <div className="eyebrow"><Sparkles size={13}/> {activeView === "daily" ? "ONE SHARED GRID, EVERY DAY" : activeView === "community" ? "MADE BY PLAYERS, SHARED WITH EVERYONE" : activeView === "select" ? "FIND THE RIGHT LEVEL FOR TODAY" : activeView === "learn" ? "PRACTICE THE CRAFT OF SOLVING" : activeView === "leaderboard" ? "CELEBRATE CAREFUL, CONSISTENT SOLVES" : "A QUIETER KIND OF COMPETITION"}</div>
-        <h1>{activeView === "daily" ? <>One puzzle,<br/><em>every day.</em></> : activeView === "community" ? <>Find your next<br/><em>favourite grid.</em></> : activeView === "select" ? <>Choose your<br/><em>next challenge.</em></> : activeView === "learn" ? <>Think clearly,<br/><em>solve calmly.</em></> : activeView === "leaderboard" ? <>The best solves<br/><em>rise to the top.</em></> : <>Make room for<br/><em>one more</em> thought.</>}</h1>
-        <p>{activeView === "daily" ? "A fresh challenge, refreshed at midnight UTC." : activeView === "community" ? "Discover puzzles made by the Sudoku Studio community." : activeView === "select" ? "Fresh grids, four difficulty levels, and puzzles from the community." : activeView === "learn" ? "Learn the patterns behind every satisfying placement." : activeView === "leaderboard" ? "Your best time at each level earns its place here." : "Find your rhythm, one square at a time."}</p>
+        <div className="eyebrow"><Sparkles size={13}/> {activeView === "daily" ? "ONE SHARED GRID, EVERY DAY" : activeView === "community" ? "MADE BY PLAYERS, SHARED WITH EVERYONE" : activeView === "select" ? "FIND THE RIGHT LEVEL FOR TODAY" : activeView === "learn" ? "PRACTICE THE CRAFT OF SOLVING" : activeView === "leaderboard" ? "CELEBRATE CAREFUL, CONSISTENT SOLVES" : activeView === "matches" ? "THE 1 VS 1 SUDOKU ARENA" : "A QUIETER KIND OF COMPETITION"}</div>
+        <h1>{activeView === "daily" ? <>One puzzle,<br/><em>every day.</em></> : activeView === "community" ? <>Find your next<br/><em>favourite grid.</em></> : activeView === "select" ? <>Choose your<br/><em>next challenge.</em></> : activeView === "learn" ? <>Think clearly,<br/><em>solve calmly.</em></> : activeView === "leaderboard" ? <>The best solves<br/><em>rise to the top.</em></> : activeView === "matches" ? <>One grid,<br/><em>one opponent.</em></> : <>Make room for<br/><em>one more</em> thought.</>}</h1>
+        <p>{activeView === "daily" ? "A fresh challenge, refreshed at midnight UTC." : activeView === "community" ? "Discover puzzles made by the Sudoku Studio community." : activeView === "select" ? "Fresh grids, four difficulty levels, and puzzles from the community." : activeView === "learn" ? "Learn the patterns behind every satisfying placement." : activeView === "leaderboard" ? "Your best time at each level earns its place here." : activeView === "matches" ? "Race head-to-head, chat privately, and earn a separate Elo-style Match Rating." : "Find your rhythm, one square at a time."}</p>
       </div>
       <div className="hero-stamp"><span>THE DAILY<br/>RITUAL</span><div className="stamp-grid">{Array.from({length:9},(_,i)=><i key={i} className={i===4||i===0||i===8?"filled":""}/>)}</div></div>
     </section>
@@ -1054,6 +1056,7 @@ export default function App() {
     />}
     {activeView === "learn" && <LearnView/>}
     {activeView === "leaderboard" && <LeaderboardView signedInName={authUser?.name}/>}
+    {activeView === "matches" && <MatchView apiBaseUrl={API_BASE_URL} user={authUser} onSignIn={() => openAuth("login")}/>}
 
     {activeView === "community" && <section className="community-view">
       <div className="community-heading">
