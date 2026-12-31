@@ -1919,3 +1919,23 @@ button:focus-visible, select:focus-visible, a:focus-visible {
   background: #c58a59;
   box-shadow: 0 0 0 3px #c58a5920;
 }
+
+
+/* External share action for community puzzles. */
+.community-card-actions .share-button {
+  flex: 0 0 auto;
+  min-width: 76px;
+  border-color: #d9c9b5;
+  background: #f7f1e8;
+  color: #826342;
+}
+.community-card-actions .share-button:hover {
+  border-color: #b99a76;
+  background: #f1e6d7;
+}
+@media (max-width: 420px) {
+  .community-card-actions { flex-wrap: wrap; }
+  .community-card-actions button:first-child { flex: 1 1 100%; }
+  .community-card-actions .share-button,
+  .community-card-actions .like-button { flex: 1; }
+}
