@@ -1579,8 +1579,11 @@ app.get("/api/matches/:id", requireAuth, async (req, res) => {
       bothFinished: hasFinished && Boolean(opponentResult),
     }});
   } catch (error) {
-    console.error("Match lookup failed:", error);
-    res.status(500).json({ error: "Could not load this match." });
+    console.error("Match lookup failed:", { matchId, userId: user.id, error });
+    const diagnostic = process.env.NODE_ENV !== "production" && error instanceof Error
+      ? error.message
+      : undefined;
+    res.status(500).json({ error: "Could not load this match.", diagnostic });
   }
 });
 
