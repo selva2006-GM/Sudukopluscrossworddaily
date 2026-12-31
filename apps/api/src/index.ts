@@ -992,26 +992,33 @@ app.post("/api/community/puzzles/:id/solve", requireAuth, async (req, res) => {
   const puzzleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   if (!puzzleId || !/^\d+$/.test(puzzleId)) return res.status(400).json({ error: "Invalid puzzle id." });
   const user = res.locals.authUser as AuthUser;
+  const client = await pool!.connect();
   try {
-    const inserted = await pool!.query(
+    await client.query("BEGIN");
+    const puzzle = await client.query("SELECT id FROM community_puzzles WHERE id = $1 FOR UPDATE", [puzzleId]);
+    if (!puzzle.rowCount) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "Puzzle not found." });
+    }
+    const inserted = await client.query(
       `INSERT INTO community_puzzle_solves (puzzle_id, user_id)
-       SELECT id, $2 FROM community_puzzles WHERE id = $1
+       VALUES ($1, $2)
        ON CONFLICT DO NOTHING
        RETURNING puzzle_id`,
       [puzzleId, user.id],
     );
     if (inserted.rowCount) {
-      await pool!.query("UPDATE community_puzzles SET solves = solves + 1 WHERE id = $1", [puzzleId]);
+      await client.query("UPDATE community_puzzles SET solves = solves + 1 WHERE id = $1", [puzzleId]);
     }
-    const result = await pool!.query(
-      "SELECT solves FROM community_puzzles WHERE id = $1",
-      [puzzleId],
-    );
-    if (!result.rowCount) return res.status(404).json({ error: "Puzzle not found." });
+    const result = await client.query("SELECT solves FROM community_puzzles WHERE id = $1", [puzzleId]);
+    await client.query("COMMIT");
     res.json({ solved: Boolean(inserted.rowCount), solves: result.rows[0]!.solves });
   } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
     console.error("Community solve count failed:", error);
     res.status(500).json({ error: "Could not record this solve." });
+  } finally {
+    client.release();
   }
 });
 
@@ -1080,9 +1087,8 @@ app.post("/api/leaderboard/scores", requireAuth, async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "The puzzle result is invalid. Please finish the puzzle and try again." });
   }
-  if (parsed.data.totalSeconds < parsed.data.elapsedSeconds
-      || parsed.data.totalSeconds < parsed.data.pausedSeconds) {
-    return res.status(400).json({ error: "The total time must include both active and paused time." });
+  if (parsed.data.totalSeconds !== parsed.data.elapsedSeconds + parsed.data.pausedSeconds) {
+    return res.status(400).json({ error: "Total time must equal active time plus paused time." });
   }
 
   const user = res.locals.authUser as AuthUser;
