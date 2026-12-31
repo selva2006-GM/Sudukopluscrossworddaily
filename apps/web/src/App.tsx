@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2, Grid3X3, UserRound, Mail, Lock, LogOut } from "lucide-react";
+import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2, Grid3X3, UserRound, Mail, Lock, LogOut, Heart, Timer, Medal } from "lucide-react";
 import { cloneGrid, createEmptyGrid, countSolutions, generatePuzzle, getConflicts, isComplete, solveGrid, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
 import { scanSudoku } from "./services/ocr";
 import PuzzleSelectView from "./PuzzleSelectView";
@@ -19,6 +19,11 @@ type CommunityPuzzle = {
   puzzle: Grid;
   solution: Grid;
   plays: number;
+  solves: number;
+  likes: number;
+  liked_by_me: boolean;
+  category: string;
+  note: string;
   created_at: string;
 };
 type AmbientMusicEngine = {
@@ -110,6 +115,12 @@ export default function App() {
   const [future, setFuture] = useState<Snapshot[]>([]);
   const [seconds, setSeconds] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [pausedSeconds, setPausedSeconds] = useState(0);
+  const [pauseCount, setPauseCount] = useState(0);
+  const [resumeCount, setResumeCount] = useState(0);
+  const [hintsUsed, setHintsUsed] = useState(0);
+  const [activePuzzleSource, setActivePuzzleSource] = useState<"standard" | "daily" | "community">("standard");
+  const [activeCommunityPuzzleId, setActiveCommunityPuzzleId] = useState<string | null>(null);
   const [mistakes, setMistakes] = useState(0);
   const [showMistakes, setShowMistakes] = useState(true);
   const [message, setMessage] = useState("A little focus goes a long way.");
@@ -137,11 +148,14 @@ export default function App() {
   const [communityError, setCommunityError] = useState("");
   const [communityNotice, setCommunityNotice] = useState("");
   const [publishTitle, setPublishTitle] = useState("");
+  const [publishNote, setPublishNote] = useState("");
   const [publishDifficulty, setPublishDifficulty] = useState<Difficulty>("easy");
   const [publishing, setPublishing] = useState(false);
+  const [likingPuzzleId, setLikingPuzzleId] = useState<string | null>(null);
   const [communitySearch, setCommunitySearch] = useState("");
   const [communityDifficultyFilter, setCommunityDifficultyFilter] = useState<"all" | Difficulty>("all");
-  const [communitySort, setCommunitySort] = useState<"recent" | "popular">("recent");
+  const [communitySort, setCommunitySort] = useState<"recent" | "popular" | "liked" | "solved">("recent");
+  const [communityCategoryFilter, setCommunityCategoryFilter] = useState<"all" | string>("all");
   const [customGrid, setCustomGrid] = useState<Grid>(() => createEmptyGrid());
   const [customSource, setCustomSource] = useState<"manual" | "image">("manual");
   const [customValidation, setCustomValidation] = useState<"idle" | "valid" | "invalid">("idle");
@@ -157,6 +171,11 @@ export default function App() {
   const [musicVolume, setMusicVolume] = useState(0.32);
   const musicRef = useRef<AmbientMusicEngine | null>(null);
   const leaderboardSavedRef = useRef(false);
+  const communitySolveSavedRef = useRef(false);
+  const activeTimeSecondsRef = useRef(0);
+  const activeSegmentStartedAtRef = useRef<number | null>(Date.now());
+  const pausedStartedAtRef = useRef<number | null>(null);
+  const pausedSecondsRef = useRef(0);
 
   const conflicts = useMemo(() => getConflicts(grid), [grid]);
   const complete = useMemo(() => isComplete(grid), [grid]);
