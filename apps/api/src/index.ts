@@ -1500,8 +1500,8 @@ app.post("/api/matchmaking/join", requireAuth, async (_req, res) => {
     const opponentId = String(opponent.rows[0]!.user_id);
     const puzzle = generateMatchPuzzle();
     const created = await client.query(
-      "INSERT INTO sudoku_matches(player_one_id,player_two_id,difficulty,puzzle) VALUES ($1,$2,'medium',$3::jsonb) RETURNING id",
-      [user.id, opponentId, JSON.stringify(puzzle)],
+      "INSERT INTO sudoku_matches(player_one_id,player_two_id,difficulty,puzzle,time_limit_seconds,deadline_at) VALUES ($1,$2,'medium',$3::jsonb,$4,NOW()+make_interval(secs => $4)) RETURNING id",
+      [user.id, opponentId, JSON.stringify(puzzle), MATCH_TIME_LIMIT_SECONDS],
     );
     await client.query("DELETE FROM sudoku_match_queue WHERE user_id=ANY($1::bigint[])", [[user.id,opponentId]]);
     await client.query("COMMIT");
