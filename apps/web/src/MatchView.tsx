@@ -357,12 +357,12 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
             const key = `${r}-${c}`;
             const chosen = selected?.[0] === r && selected?.[1] === c;
             const fixed = match.puzzle[r]?.[c] !== 0;
-            return <button key={key} type="button" role="gridcell" aria-label={`Row ${r+1}, column ${c+1}, ${value || "empty"}`} disabled={Boolean(match.result) || busy || fixed}
+            return <button key={key} type="button" role="gridcell" aria-label={`Row ${r+1}, column ${c+1}, ${value || "empty"}`} disabled={Boolean(match.result) || busy || fixed || remainingSeconds <= 0}
               className={`match-cell ${c===2||c===5 ? "box-right" : ""} ${r===2||r===5 ? "box-bottom" : ""} ${chosen ? "selected" : ""} ${fixed ? "given" : "editable"} ${conflicts.has(key) ? "conflict" : ""}`}
               onClick={() => setSelected([r,c])}>{value || ""}</button>;
           }))}
         </div>
-        {!match.result && <div className="match-number-pad">{[1,2,3,4,5,6,7,8,9].map((digit) => <button type="button" key={digit} onClick={() => enterDigit(digit)} disabled={!selected || busy}>{digit}</button>)}<button type="button" className="match-erase" onClick={eraseCell} disabled={!selected || busy}>Erase</button></div>}
+        {!match.result && <><div className="match-number-pad">{[1,2,3,4,5,6,7,8,9].map((digit) => <button type="button" key={digit} onClick={() => enterDigit(digit)} disabled={!selected || busy || remainingSeconds <= 0}>{digit}</button>)}<button type="button" className="match-erase" onClick={eraseCell} disabled={!selected || busy || remainingSeconds <= 0}>Erase</button></div><p className="match-keyboard-hint">Keyboard: click an empty cell, then press <kbd>1–9</kbd>. <kbd>Backspace</kbd> or <kbd>Delete</kbd> clears it.</p></>}
         {busy && complete && <p className="match-submitting"><LoaderCircle size={14}/> Checking your finish with the match server…</p>}
         {match.result && <div className={`match-result-banner ${match.result.outcome === "win" ? "won" : "lost"}`}>
           <Trophy size={21}/><div><b>{match.result.outcome === "win" ? "You won the race!" : "Your opponent finished first."}</b>
