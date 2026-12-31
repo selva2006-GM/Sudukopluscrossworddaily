@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2, Grid3X3, UserRound, Mail, Lock, LogOut, Heart, Timer, Medal } from "lucide-react";
+import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2, Grid3X3, UserRound, Mail, Lock, LogOut, Heart } from "lucide-react";
 import { cloneGrid, createEmptyGrid, countSolutions, generatePuzzle, getConflicts, isComplete, solveGrid, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
 import { scanSudoku } from "./services/ocr";
 import PuzzleSelectView from "./PuzzleSelectView";
@@ -938,7 +938,7 @@ export default function App() {
       </div>
 
       <aside className="side-panel">
-        <div className="timer-card"><div className="timer-top"><span className="section-kicker">TIME ELAPSED</span><span className="live-indicator"><i/> IN SESSION</span></div><div className="timer-value">{formatTime(seconds)}<span>active</span></div><div className="timer-bottom"><span>{formatTime(seconds + pausedSeconds)} total · {pauseCount} pauses</span><button className="text-button" onClick={togglePause}>{paused?<Play size={14}/>:<Pause size={14}/>} {paused?"Resume":"Pause"}</button></div></div>
+        <div className="timer-card"><div className="timer-top"><span className="section-kicker">TIME ELAPSED</span><span className="live-indicator"><i/> IN SESSION</span></div><div className="timer-value">{formatTime(seconds)}<span>active</span></div><div className="timer-bottom"><span>{formatTime(seconds + pausedSeconds)} total · {pauseCount} pauses · {resumeCount} resumes</span><button className="text-button" onClick={togglePause}>{paused?<Play size={14}/>:<Pause size={14}/>} {paused?"Resume":"Pause"}</button></div></div>
         <div className="progress-card"><div className="progress-heading"><span className="section-kicker">PUZZLE PROGRESS</span><b>{progress}%</b></div><div className="progress-track"><span style={{width:`${progress}%`}}/></div><div className="progress-meta"><span>{filled} of 81 filled</span><span>{81-filled} remaining</span></div></div>
         <div className="number-card"><div className="number-heading"><div><span className="section-kicker">YOUR NEXT MOVE</span><h3>Choose a number</h3></div><button className={`note-toggle ${noteMode?"active":""}`} onClick={() => setNoteMode((v) => !v)}><Pencil size={14}/> Notes</button></div><div className="number-pad">{Array.from({length:9},(_,i)=>i+1).map((n)=>{const count=grid.flat().filter(v=>v===n).length;return <button key={n} disabled={paused||complete} className={selectedValue===n?"chosen":""} onClick={()=>enterNumber(n)}><b>{n}</b><small>{9-count} left</small></button>;})}</div><div className="tool-row"><button onClick={erase} disabled={paused}><Eraser size={15}/> Erase</button><button onClick={undo} disabled={!history.length}><Undo2 size={15}/> Undo</button><button onClick={redo} disabled={!future.length}><Redo2 size={15}/> Redo</button></div></div>
         <div className="actions-card"><button className="hint-button" onClick={hint} disabled={paused||complete}><Lightbulb size={16}/> Get a hint <span>{hintsUsed} used</span></button><button className="reset-button" onClick={() => setConfirmation({ kind: "restart" })}><RotateCcw size={15}/> Restart puzzle</button><button className="new-game-button" onClick={() => setConfirmation({ kind: "new", level: difficulty })}><Sparkles size={15}/> New puzzle</button></div>
@@ -971,6 +971,7 @@ export default function App() {
       onStartDaily={() => setActiveView("daily")}
       onPlayCommunity={playCommunityPuzzle}
       onOpenCommunity={() => setActiveView("community")}
+      onOpenLearning={() => setActiveView("learn")}
     />}
     {activeView === "learn" && <LearnView/>}
     {activeView === "leaderboard" && <LeaderboardView signedInName={authUser?.name}/>}
@@ -1096,7 +1097,7 @@ export default function App() {
       </div>
     </section>}
 
-    {((activeView === "play") || (activeView === "daily" && dailyStarted)) && <section className="bottom-strip"><div className="quote"><span className="quote-mark">“</span><span>{message}</span></div><div className="stats"><div><Flame size={16}/><span><b>{mistakes}</b><small>mistakes</small></span></div><div><Trophy size={16}/><span><b>{history.length}</b><small>moves undone</small></span></div><div><Check size={16}/><span><b>{complete?"Complete":"In progress"}</b><small>your status</small></span></div></div></section>}
+    {((activeView === "play") || (activeView === "daily" && dailyStarted)) && <section className="bottom-strip"><div className="quote"><span className="quote-mark">“</span><span>{message}</span></div><div className="stats"><div><Flame size={16}/><span><b>{mistakes}</b><small>mistakes</small></span></div><div><Lightbulb size={16}/><span><b>{hintsUsed}</b><small>hints used</small></span></div><div><Pause size={16}/><span><b>{pauseCount} / {resumeCount}</b><small>pauses / resumes</small></span></div><div><Check size={16}/><span><b>{complete?"Complete":"In progress"}</b><small>your status</small></span></div></div></section>}
     {authOpen && <div className="confirm-backdrop auth-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setAuthOpen(false); }}>
       <section className="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title">
         <div className="auth-dialog-top">
