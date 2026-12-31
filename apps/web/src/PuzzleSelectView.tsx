@@ -12,6 +12,8 @@ type CommunityPuzzle = {
   plays: number;
   solves: number;
   likes: number;
+  liked_by_me: boolean;
+  note: string;
   created_at: string;
 };
 
