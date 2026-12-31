@@ -94,7 +94,7 @@ function getDailyDateKey(date = new Date()): string {
 }
 
 async function fetchCommunityPuzzles(signal?: AbortSignal): Promise<CommunityPuzzle[]> {
-  const response = await fetch(`${API_BASE_URL}/api/community/puzzles`, { signal });
+  const response = await fetch(`${API_BASE_URL}/api/community/puzzles`, { signal, credentials: "include" });
   const payload = await response.json() as { puzzles?: CommunityPuzzle[]; error?: string };
   if (!response.ok) throw new Error(payload.error || "Could not load community puzzles.");
   return payload.puzzles ?? [];
@@ -249,10 +249,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (paused || complete || (activeView !== "play" && !(activeView === "daily" && dailyStarted))) return;
-    const timer = window.setInterval(() => setSeconds((s) => s + 1), 1000);
+    if (paused || complete) return;
+    const timer = window.setInterval(() => {
+      const active = activeTimeSecondsRef.current
+        + (activeSegmentStartedAtRef.current === null ? 0 : (Date.now() - activeSegmentStartedAtRef.current) / 1000);
+      setSeconds(Math.floor(active));
+    }, 500);
     return () => window.clearInterval(timer);
-  }, [paused, complete, activeView, dailyStarted]);
+  }, [paused, complete]);
 
   useEffect(() => {
     const engine = musicRef.current;
@@ -295,26 +299,63 @@ export default function App() {
   }, [complete]);
 
   useEffect(() => {
-    if (!complete || !authUser || leaderboardSavedRef.current) return;
-    leaderboardSavedRef.current = true;
-    void fetch(`${API_BASE_URL}/api/leaderboard/scores`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        difficulty,
-        elapsedSeconds: Math.max(seconds, 1),
-        mistakes,
-        puzzleTitle: currentTitle,
-      }),
-    }).then(async (response) => {
-      const payload = await response.json() as { message?: string; error?: string };
-      if (!response.ok) throw new Error(payload.error || "Could not save your leaderboard result.");
-      setMessage("Your completed time has been added to the leaderboard.");
-    }).catch((error: unknown) => {
-      setMessage(error instanceof Error ? error.message : "Your puzzle is complete, but the leaderboard result could not be saved.");
-    });
-  }, [complete, authUser, difficulty, seconds, mistakes, currentTitle]);
+    if (!complete) return;
+    if (!authUser) {
+      if (activeCommunityPuzzleId) setMessage("Puzzle solved. Sign in to add your solve to the community count and leaderboard.");
+      return;
+    }
+
+    const activeElapsed = Math.max(1, Math.floor(
+      activeTimeSecondsRef.current
+      + (activeSegmentStartedAtRef.current === null ? 0 : (Date.now() - activeSegmentStartedAtRef.current) / 1000)
+    ));
+    const pausedElapsed = Math.max(0, Math.floor(pausedSecondsRef.current));
+    const totalElapsed = Math.max(activeElapsed, activeElapsed + pausedElapsed);
+    const requests: Promise<void>[] = [];
+
+    if (!leaderboardSavedRef.current) {
+      leaderboardSavedRef.current = true;
+      requests.push(fetch(`${API_BASE_URL}/api/leaderboard/scores`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          difficulty,
+          elapsedSeconds: activeElapsed,
+          totalSeconds: totalElapsed,
+          pausedSeconds: pausedElapsed,
+          pauseCount,
+          resumeCount,
+          mistakes,
+          hintsUsed,
+          puzzleTitle: currentTitle,
+          sourceType: activePuzzleSource,
+          sourcePuzzleId: activeCommunityPuzzleId ? Number(activeCommunityPuzzleId) : null,
+        }),
+      }).then(async (response) => {
+        const payload = await response.json() as { message?: string; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Could not save your leaderboard result.");
+      }));
+    }
+
+    if (activeCommunityPuzzleId && !communitySolveSavedRef.current) {
+      communitySolveSavedRef.current = true;
+      requests.push(fetch(`${API_BASE_URL}/api/community/puzzles/${activeCommunityPuzzleId}/solve`, {
+        method: "POST",
+        credentials: "include",
+      }).then(async (response) => {
+        const payload = await response.json() as { solves?: number; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Could not record the community solve.");
+        setCommunityPuzzles((items) => items.map((item) => String(item.id) === activeCommunityPuzzleId
+          ? { ...item, solves: payload.solves ?? item.solves }
+          : item));
+      }));
+    }
+
+    void Promise.all(requests)
+      .then(() => setMessage("Your solve and performance details have been saved."))
+      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Puzzle solved, but a result could not be saved."));
+  }, [complete, authUser, activeCommunityPuzzleId, activePuzzleSource, difficulty, pauseCount, resumeCount, mistakes, hintsUsed, currentTitle]);
 
   useEffect(() => {
     if (activeView !== "community" && activeView !== "select") return;
@@ -345,6 +386,38 @@ export default function App() {
     } catch {
       setMessage("Audio is not available in this browser session.");
     }
+  }
+
+  function currentActiveSeconds(): number {
+    return Math.max(0, Math.floor(
+      activeTimeSecondsRef.current
+      + (activeSegmentStartedAtRef.current === null ? 0 : (Date.now() - activeSegmentStartedAtRef.current) / 1000)
+    ));
+  }
+
+  function togglePause() {
+    const now = Date.now();
+    if (paused) {
+      if (pausedStartedAtRef.current !== null) {
+        pausedSecondsRef.current += (now - pausedStartedAtRef.current) / 1000;
+      }
+      setPausedSeconds(Math.floor(pausedSecondsRef.current));
+      pausedStartedAtRef.current = null;
+      activeSegmentStartedAtRef.current = now;
+      setResumeCount((count) => count + 1);
+      setPaused(false);
+      setMessage("Welcome back. Your active timer has resumed.");
+      return;
+    }
+    if (activeSegmentStartedAtRef.current !== null) {
+      activeTimeSecondsRef.current += (now - activeSegmentStartedAtRef.current) / 1000;
+      activeSegmentStartedAtRef.current = null;
+    }
+    setSeconds(Math.floor(activeTimeSecondsRef.current));
+    pausedStartedAtRef.current = now;
+    setPauseCount((count) => count + 1);
+    setPaused(true);
+    setMessage("Puzzle paused. Your active time is safe.");
   }
 
   function remember() {
@@ -403,8 +476,19 @@ export default function App() {
     if (!selected) return;
     setSelected([(selected[0] + dr + 9) % 9, (selected[1] + dc + 9) % 9]);
   }
-  function loadPuzzle(nextPuzzle: Grid, nextSolution: Grid, level: Difficulty, title: string) {
+  function loadPuzzle(nextPuzzle: Grid, nextSolution: Grid, level: Difficulty, title: string, source: "standard" | "daily" | "community" = "standard", communityId: string | null = null) {
     leaderboardSavedRef.current = false;
+    communitySolveSavedRef.current = false;
+    activeTimeSecondsRef.current = 0;
+    activeSegmentStartedAtRef.current = Date.now();
+    pausedStartedAtRef.current = null;
+    pausedSecondsRef.current = 0;
+    setActivePuzzleSource(source);
+    setActiveCommunityPuzzleId(communityId);
+    setPausedSeconds(0);
+    setPauseCount(0);
+    setResumeCount(0);
+    setHintsUsed(0);
     setDifficulty(level);
     setCurrentTitle(title);
     setPuzzle(cloneGrid(nextPuzzle));
@@ -429,13 +513,13 @@ export default function App() {
   }
 
   function startDailyChallenge() {
-    loadPuzzle(dailyPuzzle.puzzle, dailyPuzzle.solution, "medium", "Daily challenge");
+    loadPuzzle(dailyPuzzle.puzzle, dailyPuzzle.solution, "medium", "Daily challenge", "daily");
     setDailyStarted(true);
     setActiveView("daily");
   }
 
   function playCommunityPuzzle(item: CommunityPuzzle) {
-    loadPuzzle(item.puzzle, item.solution, item.difficulty, item.title);
+    loadPuzzle(item.puzzle, item.solution, item.difficulty, item.title, "community", String(item.id));
     setDailyStarted(false);
     setActiveView("play");
     setCommunityPuzzles((items) => items.map((puzzleItem) =>
@@ -726,13 +810,30 @@ export default function App() {
     }
   }
   function resetGame() {
-    setGrid(cloneGrid(puzzle)); setNotes({}); setHistory([]); setFuture([]); setSeconds(0); setMistakes(0); setPaused(false); setMessage("Back to a clean slate.");
+    activeTimeSecondsRef.current = 0;
+    activeSegmentStartedAtRef.current = Date.now();
+    pausedStartedAtRef.current = null;
+    pausedSecondsRef.current = 0;
+    leaderboardSavedRef.current = false;
+    communitySolveSavedRef.current = false;
+    setGrid(cloneGrid(puzzle));
+    setNotes({});
+    setHistory([]);
+    setFuture([]);
+    setSeconds(0);
+    setPausedSeconds(0);
+    setPauseCount(0);
+    setResumeCount(0);
+    setHintsUsed(0);
+    setMistakes(0);
+    setPaused(false);
+    setMessage("Back to a clean slate.");
   }
   function hint() {
     if (!selected || paused || complete) return;
     const [row, col] = selected;
     if (fixed[row]?.[col] || grid[row]?.[col]) { setMessage("Choose an empty cell for a hint."); return; }
-    remember(); const next = cloneGrid(grid); next[row]![col] = solution[row]![col]!; setGrid(next);
+    remember(); const next = cloneGrid(grid); next[row]![col] = solution[row]![col]!; setGrid(next); setHintsUsed((count) => count + 1);
     setNotes((old) => { const copy = { ...old }; delete copy[keyOf(row, col)]; return copy; });
     setMessage("A little nudge in the right direction.");
   }
