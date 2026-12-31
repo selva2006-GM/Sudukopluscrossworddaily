@@ -820,6 +820,37 @@ app.post("/api/auth/logout", async (req, res) => {
   res.json({ ok: true });
 });
 
+app.get("/api/community/puzzles/:id", async (req, res) => {
+  if (!databaseRequired(res)) return;
+  const puzzleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!puzzleId || !/^\\d+$/.test(puzzleId)) {
+    return res.status(400).json({ error: "Invalid puzzle id." });
+  }
+  try {
+    await ensureSchema();
+    const user = await getAuthenticatedUser(req).catch(() => null);
+    const result = await pool!.query(
+      `SELECT
+         puzzles.id, puzzles.title, puzzles.author, puzzles.difficulty, puzzles.category,
+         puzzles.note, puzzles.puzzle, puzzles.solution, puzzles.plays, puzzles.solves,
+         puzzles.likes, puzzles.created_at,
+         EXISTS (
+           SELECT 1 FROM community_puzzle_likes AS my_like
+           WHERE my_like.puzzle_id = puzzles.id AND my_like.user_id = $2
+         ) AS liked_by_me
+       FROM community_puzzles AS puzzles
+       WHERE puzzles.id = $1
+       LIMIT 1`,
+      [puzzleId, user?.id ?? null],
+    );
+    if (!result.rowCount) return res.status(404).json({ error: "This shared puzzle could not be found." });
+    res.json({ puzzle: result.rows[0] });
+  } catch (error) {
+    console.error("Community puzzle lookup failed:", error);
+    res.status(500).json({ error: "Could not load this shared puzzle." });
+  }
+});
+
 app.get("/api/community/puzzles", async (req, res) => {
   if (!databaseRequired(res)) return;
   try {
