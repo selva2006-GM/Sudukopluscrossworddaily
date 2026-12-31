@@ -1356,7 +1356,7 @@ app.post("/api/matchmaking/join", requireAuth, async (_req, res) => {
     );
     const opponent = await client.query(
       `SELECT user_id FROM sudoku_match_queue WHERE user_id<>$1
-       ORDER BY ABS(rating-$2),joined_at ASC FOR UPDATE SKIP LOCKED LIMIT 1`,
+       ORDER BY ABS(rating-$2),joined_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED`,
       [user.id, ownRating.rows[0]!.rating],
     );
     if (!opponent.rowCount) {
