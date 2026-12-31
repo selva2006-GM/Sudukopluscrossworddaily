@@ -1316,6 +1316,8 @@ app.get("/api/matchmaking/status", requireAuth, async (_req, res) => {
   const user = res.locals.authUser as AuthUser;
   try {
     await ensureMatchSchema();
+    await pool!.query("DELETE FROM sudoku_match_queue WHERE joined_at < NOW() - INTERVAL '3 minutes'");
+    await pool!.query("UPDATE sudoku_match_queue SET joined_at=NOW() WHERE user_id=$1", [user.id]);
     const match = await pool!.query(
       "SELECT id FROM sudoku_matches WHERE state='active' AND (player_one_id=$1 OR player_two_id=$1) ORDER BY started_at DESC LIMIT 1",
       [user.id],
