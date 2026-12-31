@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2, Grid3X3, UserRound, Mail, Lock, LogOut, Heart } from "lucide-react";
+import { RotateCcw, Undo2, Redo2, Pencil, Eraser, Pause, Play, Lightbulb, Sparkles, Trophy, Flame, Settings2, ChevronDown, Check, X, CalendarDays, Users, Music2, Volume2, VolumeX, ImagePlus, ScanLine, Trash2, Copy, AlertCircle, CheckCircle2, Grid3X3, UserRound, Mail, Lock, LogOut, Heart, Share2 } from "lucide-react";
 import { cloneGrid, createEmptyGrid, countSolutions, generatePuzzle, getConflicts, isComplete, solveGrid, type Difficulty, type Grid } from "../../../packages/sudoku/src/index";
 import { scanSudoku } from "./services/ocr";
 import PuzzleSelectView from "./PuzzleSelectView";
@@ -360,6 +360,39 @@ export default function App() {
       .then(() => setMessage("Your solve and performance details have been saved."))
       .catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Puzzle solved, but a result could not be saved."));
   }, [complete, authUser, activeCommunityPuzzleId, activePuzzleSource, difficulty, pauseCount, resumeCount, mistakes, hintsUsed, currentTitle]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sharedPuzzleId = params.get("puzzle");
+    if (!sharedPuzzleId || !/^\\d+$/.test(sharedPuzzleId)) return;
+
+    const controller = new AbortController();
+    setMessage("Opening the puzzle your friend shared…");
+    fetch(`${API_BASE_URL}/api/community/puzzles/${encodeURIComponent(sharedPuzzleId)}`, {
+      credentials: "include",
+      signal: controller.signal,
+    }).then(async (response) => {
+      const payload = await response.json() as { puzzle?: CommunityPuzzle; error?: string };
+      if (!response.ok || !payload.puzzle) throw new Error(payload.error || "This shared puzzle is no longer available.");
+      if (controller.signal.aborted) return;
+
+      const nextParams = new URLSearchParams(window.location.search);
+      nextParams.delete("puzzle");
+      const nextUrl = `${window.location.pathname}${nextParams.toString() ? `?${nextParams.toString()}` : ""}${window.location.hash}`;
+      window.history.replaceState({}, "", nextUrl);
+      setCommunityPuzzles((items) => items.some((item) => String(item.id) === String(payload.puzzle!.id))
+        ? items
+        : [payload.puzzle!, ...items]);
+      playCommunityPuzzle(payload.puzzle!);
+      setMessage(`A friend shared “${payload.puzzle.title}” with you. Enjoy the puzzle!`);
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      setCommunityError(error instanceof Error ? error.message : "Could not open the shared puzzle.");
+      setActiveView("community");
+    });
+
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (activeView !== "community" && activeView !== "select") return;
@@ -767,6 +800,46 @@ export default function App() {
     }
   }
 
+  async function shareCommunityPuzzle(item: CommunityPuzzle) {
+    const shareUrl = new URL(window.location.href);
+    shareUrl.search = "";
+    shareUrl.searchParams.set("puzzle", String(item.id));
+    shareUrl.hash = "";
+    const url = shareUrl.toString();
+    const shareTitle = `${item.title} · Sudoku Studio`;
+    const shareText = `Try this ${item.difficulty} Sudoku puzzle shared by ${item.author} on Sudoku Studio.`;
+
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: shareTitle, text: shareText, url });
+        setCommunityNotice(`Shared “${item.title}”.`);
+        return;
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") return;
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(url);
+      setCommunityNotice("Puzzle link copied. Paste it into WhatsApp, Telegram, email, or any message to a friend.");
+    } catch {
+      const textArea = document.createElement("textarea");
+      textArea.value = url;
+      textArea.setAttribute("readonly", "");
+      textArea.style.position = "fixed";
+      textArea.style.opacity = "0";
+      document.body.appendChild(textArea);
+      textArea.select();
+      const copied = document.execCommand("copy");
+      textArea.remove();
+      if (copied) {
+        setCommunityNotice("Puzzle link copied. Paste it into a message to share with a friend.");
+      } else {
+        window.prompt("Copy this Sudoku Studio puzzle link:", url);
+      }
+    }
+  }
+
   async function togglePuzzleLike(item: CommunityPuzzle) {
     if (!authUser) {
       openAuth("login");
@@ -1095,7 +1168,7 @@ export default function App() {
                 <p>By {item.author} · {item.puzzle.flat().filter(Boolean).length} clues</p>
                 {item.note && <p className="community-puzzle-note">{item.note}</p>}
                 <div className="community-engagement"><span><Play size={12}/> {item.plays} played</span><span><CheckCircle2 size={12}/> {item.solves} solved</span><span><Heart size={12}/> {item.likes} likes</span></div>
-                <div className="community-card-actions"><button type="button" onClick={() => playCommunityPuzzle(item)}>Play puzzle <Play size={13}/></button><button type="button" className={item.liked_by_me ? "like-button liked" : "like-button"} onClick={() => void togglePuzzleLike(item)} disabled={likingPuzzleId === String(item.id)} aria-label={item.liked_by_me ? "Unlike puzzle" : "Like puzzle"}><Heart size={14} fill={item.liked_by_me ? "currentColor" : "none"}/>{item.liked_by_me ? "Liked" : "Like"}</button></div>
+                <div className="community-card-actions"><button type="button" onClick={() => playCommunityPuzzle(item)}>Play puzzle <Play size={13}/></button><button type="button" className="share-button" onClick={() => void shareCommunityPuzzle(item)} aria-label={`Share ${item.title} with a friend`}><Share2 size={14}/> Share</button><button type="button" className={item.liked_by_me ? "like-button liked" : "like-button"} onClick={() => void togglePuzzleLike(item)} disabled={likingPuzzleId === String(item.id)} aria-label={item.liked_by_me ? "Unlike puzzle" : "Like puzzle"}><Heart size={14} fill={item.liked_by_me ? "currentColor" : "none"}/>{item.liked_by_me ? "Liked" : "Like"}</button></div>
               </div>
             </article>)}
           </div>}
