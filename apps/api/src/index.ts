@@ -1666,7 +1666,7 @@ app.post("/api/matches/:id/resign", requireAuth, async (req, res) => {
     try {
       await client.query("BEGIN");
       const found = await client.query(
-        "SELECT id,player_one_id,player_two_id,winner_user_id,started_at,state FROM sudoku_matches WHERE id=$1 FOR UPDATE",
+        "SELECT id,player_one_id,player_two_id,winner_user_id,started_at,deadline_at,state FROM sudoku_matches WHERE id=$1 FOR UPDATE",
         [matchId],
       );
       if (!found.rowCount) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Match not found." }); }
@@ -1677,6 +1677,12 @@ app.post("/api/matches/:id/resign", requireAuth, async (req, res) => {
       }
       if (match.state === "finished") {
         await client.query("ROLLBACK"); return res.status(409).json({ error: "This match has already ended." });
+      }
+      const deadlineCheck = await client.query("SELECT NOW() >= $1::timestamptz AS expired", [match.deadline_at]);
+      if (deadlineCheck.rows[0]?.expired) {
+        await client.query("ROLLBACK");
+        await resolveExpiredMatch(matchId);
+        return res.status(409).json({ error: "The 20-minute match time limit has expired." });
       }
       const existing = await client.query(
         "SELECT outcome,elapsed_seconds,mistakes,rating_before,rating_after,rating_change FROM sudoku_match_results WHERE match_id=$1 AND user_id=$2",
