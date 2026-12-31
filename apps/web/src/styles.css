@@ -1913,3 +1913,9 @@ button:focus-visible, select:focus-visible, a:focus-visible {
   .learning-primary { width: 100%; }
   .community-engagement { gap: 7px; font-size: 8px; }
 }
+
+.live-indicator.is-paused { color: #a36b3e; }
+.live-indicator.is-paused i {
+  background: #c58a59;
+  box-shadow: 0 0 0 3px #c58a5920;
+}
