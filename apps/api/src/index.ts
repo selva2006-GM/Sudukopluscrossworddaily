@@ -823,7 +823,7 @@ app.post("/api/auth/logout", async (req, res) => {
 app.get("/api/community/puzzles/:id", async (req, res) => {
   if (!databaseRequired(res)) return;
   const puzzleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  if (!puzzleId || !/^\\d+$/.test(puzzleId)) {
+  if (!puzzleId || !/^\d+$/.test(puzzleId)) {
     return res.status(400).json({ error: "Invalid puzzle id." });
   }
   try {
@@ -1395,7 +1395,7 @@ app.post("/api/matchmaking/leave", requireAuth, async (_req, res) => {
 app.get("/api/matches/:id", requireAuth, async (req, res) => {
   if (!databaseRequired(res)) return;
   const matchId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  if (!matchId || !/^\\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
+  if (!matchId || !/^\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
   const user = res.locals.authUser as AuthUser;
   try {
     await ensureMatchSchema();
@@ -1451,7 +1451,7 @@ app.get("/api/matches/:id", requireAuth, async (req, res) => {
 app.post("/api/matches/:id/finish", requireAuth, async (req, res) => {
   if (!databaseRequired(res)) return;
   const matchId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  if (!matchId || !/^\\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
+  if (!matchId || !/^\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
   const parsed = matchFinishSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Submit a completed Sudoku grid to finish the race." });
   const user = res.locals.authUser as AuthUser;
@@ -1553,7 +1553,7 @@ app.post("/api/matches/:id/finish", requireAuth, async (req, res) => {
 app.get("/api/matches/:id/chat", requireAuth, async (req, res) => {
   if (!databaseRequired(res)) return;
   const matchId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  if (!matchId || !/^\\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
+  if (!matchId || !/^\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
   const user = res.locals.authUser as AuthUser;
   try {
     await ensureMatchSchema();
@@ -1575,7 +1575,7 @@ app.get("/api/matches/:id/chat", requireAuth, async (req, res) => {
 app.post("/api/matches/:id/chat", requireAuth, async (req, res) => {
   if (!databaseRequired(res)) return;
   const matchId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  if (!matchId || !/^\\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
+  if (!matchId || !/^\d+$/.test(matchId)) return res.status(400).json({ error: "Invalid match id." });
   const parsed = matchChatSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Messages must contain 1 to 280 characters." });
   const user = res.locals.authUser as AuthUser;
