@@ -251,9 +251,7 @@ export default function App() {
   useEffect(() => {
     if (paused || complete) return;
     const timer = window.setInterval(() => {
-      const active = activeTimeSecondsRef.current
-        + (activeSegmentStartedAtRef.current === null ? 0 : (Date.now() - activeSegmentStartedAtRef.current) / 1000);
-      setSeconds(Math.floor(active));
+      setSeconds(currentActiveSeconds());
     }, 500);
     return () => window.clearInterval(timer);
   }, [paused, complete]);
@@ -763,6 +761,32 @@ export default function App() {
     }
   }
 
+  async function togglePuzzleLike(item: CommunityPuzzle) {
+    if (!authUser) {
+      openAuth("login");
+      setAuthError("Sign in with a verified account to like community puzzles.");
+      return;
+    }
+    if (likingPuzzleId) return;
+    const puzzleId = String(item.id);
+    setLikingPuzzleId(puzzleId);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/community/puzzles/${item.id}/like`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const payload = await response.json() as { liked?: boolean; likes?: number; error?: string };
+      if (!response.ok) throw new Error(payload.error || "Could not update your like.");
+      setCommunityPuzzles((items) => items.map((puzzleItem) => String(puzzleItem.id) === puzzleId
+        ? { ...puzzleItem, liked_by_me: Boolean(payload.liked), likes: payload.likes ?? puzzleItem.likes }
+        : puzzleItem));
+    } catch (error) {
+      setCommunityError(error instanceof Error ? error.message : "Could not update your like.");
+    } finally {
+      setLikingPuzzleId(null);
+    }
+  }
+
   async function publishPuzzle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!authUser) {
@@ -792,6 +816,7 @@ export default function App() {
         body: JSON.stringify({
           title: publishTitle.trim(),
           difficulty: publishDifficulty,
+          note: publishNote.trim(),
           puzzle: customGrid,
           solution: checked.solution,
         }),
@@ -800,6 +825,7 @@ export default function App() {
       if (!response.ok) throw new Error(payload.error || "Could not publish this puzzle.");
       setCommunityNotice(`“${payload.puzzle?.title ?? publishTitle}” is now in the community library.`);
       setPublishTitle("");
+      setPublishNote("");
       resetCustomPuzzle();
       const items = await fetchCommunityPuzzles();
       setCommunityPuzzles(items);
@@ -845,13 +871,19 @@ export default function App() {
     return communityPuzzles
       .filter((item) => {
         const matchesDifficulty = communityDifficultyFilter === "all" || item.difficulty === communityDifficultyFilter;
-        const matchesSearch = !term || item.title.toLocaleLowerCase().includes(term) || item.author.toLocaleLowerCase().includes(term);
-        return matchesDifficulty && matchesSearch;
+        const matchesCategory = communityCategoryFilter === "all" || item.category === communityCategoryFilter;
+        const matchesSearch = !term || item.title.toLocaleLowerCase().includes(term)
+          || item.author.toLocaleLowerCase().includes(term)
+          || item.note.toLocaleLowerCase().includes(term);
+        return matchesDifficulty && matchesCategory && matchesSearch;
       })
-      .sort((a, b) => communitySort === "popular"
-        ? b.plays - a.plays || new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-        : new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  }, [communityPuzzles, communitySearch, communityDifficultyFilter, communitySort]);
+      .sort((a, b) => {
+        if (communitySort === "popular") return b.plays - a.plays || new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+        if (communitySort === "liked") return b.likes - a.likes || new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+        if (communitySort === "solved") return b.solves - a.solves || new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      });
+  }, [communityPuzzles, communitySearch, communityDifficultyFilter, communityCategoryFilter, communitySort]);
 
   return <main className="app-shell">
     <header className="topbar">
@@ -900,16 +932,16 @@ export default function App() {
               {paused ? <span className="cell-hidden">·</span> : value || (notes[keyOf(r,c)]?.length ? <span className="notes-grid">{Array.from({length:9},(_,i)=><i key={i}>{notes[keyOf(r,c)]?.includes(i+1)?i+1:""}</i>)}</span> : "")}
             </button>;
           }))}
-          {paused && <div className="pause-overlay"><div><Pause size={25}/><b>Take a breath.</b><span>Your puzzle is paused.</span><button onClick={() => setPaused(false)}>Resume puzzle</button></div></div>}
+          {paused && <div className="pause-overlay"><div><Pause size={25}/><b>Take a breath.</b><span>Your puzzle is paused.</span><button onClick={togglePause}>Resume puzzle</button></div></div>}
         </div>
         <div className="board-footer"><span><span className="legend-dot given-dot"/> Given</span><span><span className="legend-dot selected-dot"/> Selected</span><span><span className="legend-dot conflict-dot"/> Conflict</span><span className="keyboard-hint">Keyboard ready <kbd>1–9</kbd></span></div>
       </div>
 
       <aside className="side-panel">
-        <div className="timer-card"><div className="timer-top"><span className="section-kicker">TIME ELAPSED</span><span className="live-indicator"><i/> IN SESSION</span></div><div className="timer-value">{formatTime(seconds)}<span>min</span></div><div className="timer-bottom"><span>Keep a steady pace.</span><button className="text-button" onClick={() => setPaused((v) => !v)}>{paused?<Play size={14}/>:<Pause size={14}/>} {paused?"Resume":"Pause"}</button></div></div>
+        <div className="timer-card"><div className="timer-top"><span className="section-kicker">TIME ELAPSED</span><span className="live-indicator"><i/> IN SESSION</span></div><div className="timer-value">{formatTime(seconds)}<span>active</span></div><div className="timer-bottom"><span>{formatTime(seconds + pausedSeconds)} total · {pauseCount} pauses</span><button className="text-button" onClick={togglePause}>{paused?<Play size={14}/>:<Pause size={14}/>} {paused?"Resume":"Pause"}</button></div></div>
         <div className="progress-card"><div className="progress-heading"><span className="section-kicker">PUZZLE PROGRESS</span><b>{progress}%</b></div><div className="progress-track"><span style={{width:`${progress}%`}}/></div><div className="progress-meta"><span>{filled} of 81 filled</span><span>{81-filled} remaining</span></div></div>
         <div className="number-card"><div className="number-heading"><div><span className="section-kicker">YOUR NEXT MOVE</span><h3>Choose a number</h3></div><button className={`note-toggle ${noteMode?"active":""}`} onClick={() => setNoteMode((v) => !v)}><Pencil size={14}/> Notes</button></div><div className="number-pad">{Array.from({length:9},(_,i)=>i+1).map((n)=>{const count=grid.flat().filter(v=>v===n).length;return <button key={n} disabled={paused||complete} className={selectedValue===n?"chosen":""} onClick={()=>enterNumber(n)}><b>{n}</b><small>{9-count} left</small></button>;})}</div><div className="tool-row"><button onClick={erase} disabled={paused}><Eraser size={15}/> Erase</button><button onClick={undo} disabled={!history.length}><Undo2 size={15}/> Undo</button><button onClick={redo} disabled={!future.length}><Redo2 size={15}/> Redo</button></div></div>
-        <div className="actions-card"><button className="hint-button" onClick={hint} disabled={paused||complete}><Lightbulb size={16}/> Get a hint <span>1 cell</span></button><button className="reset-button" onClick={() => setConfirmation({ kind: "restart" })}><RotateCcw size={15}/> Restart puzzle</button><button className="new-game-button" onClick={() => setConfirmation({ kind: "new", level: difficulty })}><Sparkles size={15}/> New puzzle</button></div>
+        <div className="actions-card"><button className="hint-button" onClick={hint} disabled={paused||complete}><Lightbulb size={16}/> Get a hint <span>{hintsUsed} used</span></button><button className="reset-button" onClick={() => setConfirmation({ kind: "restart" })}><RotateCcw size={15}/> Restart puzzle</button><button className="new-game-button" onClick={() => setConfirmation({ kind: "new", level: difficulty })}><Sparkles size={15}/> New puzzle</button></div>
       </aside>
     </section>}
 
@@ -1031,6 +1063,8 @@ export default function App() {
             <label>Puzzle title<input value={publishTitle} onChange={(event) => setPublishTitle(event.target.value)} minLength={3} maxLength={60} placeholder="e.g. A quiet Sunday" required/></label>
             <label>Difficulty<select value={publishDifficulty} onChange={(event) => setPublishDifficulty(event.target.value as Difficulty)}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select></label>
           </div>
+          <label className="publish-note-field">A note about this puzzle (optional)<textarea value={publishNote} onChange={(event) => setPublishNote(event.target.value)} maxLength={500} rows={3} placeholder="Share a clue, a story, or what makes this puzzle interesting…"/></label>
+          <div className="publish-category-preview"><span className="section-kicker">AUTOMATIC CATEGORY</span><b>{customClueCount >= 40 ? "Warm-up" : customClueCount >= 34 ? "Beginner" : customClueCount >= 29 ? "Classic" : customClueCount >= 25 ? "Advanced" : "Expert challenge"}</b><small>Assigned from the number of clues in your grid ({customClueCount}/81). You do not need to choose it.</small></div>
           {!authUser && <div className="auth-required-note"><UserRound size={16}/><span>Sign in to publish puzzles. Browsing and playing are always open.</span><button type="button" onClick={() => openAuth("login")}>Sign in</button></div>}
           <button className="new-game-button publish-button" type={authUser ? "submit" : "button"} onClick={!authUser ? () => openAuth("register") : undefined} disabled={authUser ? (publishing || publishTitle.trim().length < 3 || customClueCount === 0 || customConflicts.size > 0) : false}>{publishing ? "Publishing…" : authUser ? <><Sparkles size={15}/> Check and share puzzle</> : <><UserRound size={15}/> Create account to share</>}</button>
           <p className="publish-note">Only puzzles with exactly one valid solution can be shared. OCR results remain editable so you can correct recognition mistakes before publishing.</p>
@@ -1042,16 +1076,19 @@ export default function App() {
           {communityPuzzles.length > 0 && <div className="community-filters">
             <label className="community-search"><span className="sr-only">Search puzzles</span><input type="search" value={communitySearch} onChange={(event) => setCommunitySearch(event.target.value)} placeholder="Search by title or creator…"/></label>
             <label><span className="sr-only">Filter by difficulty</span><select value={communityDifficultyFilter} onChange={(event) => setCommunityDifficultyFilter(event.target.value as "all" | Difficulty)}><option value="all">All levels</option><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select></label>
-            <label><span className="sr-only">Sort puzzles</span><select value={communitySort} onChange={(event) => setCommunitySort(event.target.value as "recent" | "popular")}><option value="recent">Newest first</option><option value="popular">Most played</option></select></label>
+            <label><span className="sr-only">Filter by automatic category</span><select value={communityCategoryFilter} onChange={(event) => setCommunityCategoryFilter(event.target.value)}><option value="all">All categories</option><option value="Warm-up">Warm-up</option><option value="Beginner">Beginner</option><option value="Classic">Classic</option><option value="Advanced">Advanced</option><option value="Expert challenge">Expert challenge</option></select></label>
+            <label><span className="sr-only">Sort puzzles</span><select value={communitySort} onChange={(event) => setCommunitySort(event.target.value as "recent" | "popular" | "liked" | "solved")}><option value="recent">Newest first</option><option value="popular">Most played</option><option value="liked">Most liked</option><option value="solved">Most solved</option></select></label>
           </div>}
-          {communityLoading ? <div className="community-empty">Loading the community library…</div> : communityPuzzles.length === 0 && !communityError ? <div className="community-empty"><Users size={25}/><b>The library is waiting for its first puzzle.</b><span>Be the first to share a grid.</span></div> : visibleCommunityPuzzles.length === 0 && !communityError ? <div className="community-empty"><b>No puzzles match those filters.</b><span>Try another title, creator, or difficulty.</span><button className="clear-filters-button" onClick={() => { setCommunitySearch(""); setCommunityDifficultyFilter("all"); }}>Clear filters</button></div> : <div className="community-grid">
+          {communityLoading ? <div className="community-empty">Loading the community library…</div> : communityPuzzles.length === 0 && !communityError ? <div className="community-empty"><Users size={25}/><b>The library is waiting for its first puzzle.</b><span>Be the first to share a grid.</span></div> : visibleCommunityPuzzles.length === 0 && !communityError ? <div className="community-empty"><b>No puzzles match those filters.</b><span>Try another title, creator, or difficulty.</span><button className="clear-filters-button" onClick={() => { setCommunitySearch(""); setCommunityDifficultyFilter("all"); setCommunityCategoryFilter("all"); }}>Clear filters</button></div> : <div className="community-grid">
             {visibleCommunityPuzzles.map((item) => <article className="community-puzzle-card" key={item.id}>
               <div className="community-mini-grid" aria-label="Puzzle preview">{item.puzzle.flat().map((value, index) => <i key={index}>{value || ""}</i>)}</div>
               <div className="community-puzzle-info">
-                <div className="community-puzzle-meta"><span className={`difficulty-pill ${item.difficulty}`}>{item.difficulty}</span><span>{item.plays} plays</span></div>
+                <div className="community-puzzle-meta"><span className={`difficulty-pill ${item.difficulty}`}>{item.difficulty}</span><span className="category-pill">{item.category}</span></div>
                 <h4>{item.title}</h4>
                 <p>By {item.author} · {item.puzzle.flat().filter(Boolean).length} clues</p>
-                <button onClick={() => playCommunityPuzzle(item)}>Play this puzzle <Play size={13}/></button>
+                {item.note && <p className="community-puzzle-note">{item.note}</p>}
+                <div className="community-engagement"><span><Play size={12}/> {item.plays} played</span><span><CheckCircle2 size={12}/> {item.solves} solved</span><span><Heart size={12}/> {item.likes} likes</span></div>
+                <div className="community-card-actions"><button type="button" onClick={() => playCommunityPuzzle(item)}>Play puzzle <Play size={13}/></button><button type="button" className={item.liked_by_me ? "like-button liked" : "like-button"} onClick={() => void togglePuzzleLike(item)} disabled={likingPuzzleId === String(item.id)} aria-label={item.liked_by_me ? "Unlike puzzle" : "Like puzzle"}><Heart size={14} fill={item.liked_by_me ? "currentColor" : "none"}/>{item.liked_by_me ? "Liked" : "Like"}</button></div>
               </div>
             </article>)}
           </div>}
