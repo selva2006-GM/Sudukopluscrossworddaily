@@ -25,7 +25,7 @@ type MatchSnapshot = {
 type ChatMessage = { id: number; user_id: string | number; author: string; body: string; created_at: string };
 
 async function requestJson<T>(apiBaseUrl: string, path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(\`${apiBaseUrl}${path}\`, {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
     credentials: "include",
     headers: { ...(init.body ? { "Content-Type": "application/json" } : {}), ...init.headers },
@@ -38,7 +38,7 @@ async function requestJson<T>(apiBaseUrl: string, path: string, init: RequestIni
 function formatMatchTime(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
   const minutes = Math.floor(safe / 60);
-  return \`${String(minutes).padStart(2, "0")}:${String(safe % 60).padStart(2, "0")}\`;
+  return `${String(minutes).padStart(2, "0")}:${String(safe % 60).padStart(2, "0")}`;
 }
 
 type Props = {
@@ -76,7 +76,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
   }, [apiBaseUrl, user]);
 
   const refreshMatch = useCallback(async (id: string) => {
-    const payload = await requestJson<{ match: MatchSnapshot }>(apiBaseUrl, \`/api/matches/${encodeURIComponent(id)}\`);
+    const payload = await requestJson<{ match: MatchSnapshot }>(apiBaseUrl, `/api/matches/${encodeURIComponent(id)}`);
     const next = payload.match;
     if (loadedMatchId.current !== next.id) {
       loadedMatchId.current = next.id;
@@ -144,7 +144,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
 
   useEffect(() => {
     if (!matchId || !user) return;
-    const loadMessages = () => requestJson<{ messages: ChatMessage[] }>(apiBaseUrl, \`/api/matches/${encodeURIComponent(matchId)}/chat\`)
+    const loadMessages = () => requestJson<{ messages: ChatMessage[] }>(apiBaseUrl, `/api/matches/${encodeURIComponent(matchId)}/chat`)
       .then((payload) => setMessages(payload.messages ?? []))
       .catch(() => undefined);
     void loadMessages();
@@ -196,7 +196,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
     setBusy(true);
     setError("");
     try {
-      await requestJson(apiBaseUrl, \`/api/matches/${encodeURIComponent(id)}/finish\`, {
+      await requestJson(apiBaseUrl, `/api/matches/${encodeURIComponent(id)}/finish`, {
         method: "POST",
         body: JSON.stringify({ grid: finishedGrid, mistakes: mistakeCount }),
       });
@@ -240,7 +240,7 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
     if (!matchId || !chatDraft.trim() || chatBusy) return;
     setChatBusy(true);
     try {
-      const payload = await requestJson<{ message: ChatMessage }>(apiBaseUrl, \`/api/matches/${encodeURIComponent(matchId)}/chat\`, {
+      const payload = await requestJson<{ message: ChatMessage }>(apiBaseUrl, `/api/matches/${encodeURIComponent(matchId)}/chat`, {
         method: "POST",
         body: JSON.stringify({ message: chatDraft.trim() }),
       });
@@ -302,22 +302,22 @@ export default function MatchView({ apiBaseUrl, user, onSignIn }: Props) {
           <div className="match-player opponent"><span className="match-avatar">{match.opponent.name.slice(0,1).toUpperCase()}</span><span><b>{match.opponent.name}</b><small>{match.opponent.rating} rating</small></span></div>
         </div>
         <div className="match-clock-row"><span><Clock3 size={15}/> {formatMatchTime(seconds)}</span><span>{filled}/81 cells</span><span>{mistakes} mistakes</span></div>
-        <div className="match-progress-track"><span style={{ width: \`${Math.min(100, (filled / 81) * 100)}%\` }}/></div>
+        <div className="match-progress-track"><span style={{ width: `${Math.min(100, (filled / 81) * 100)}%` }}/></div>
         <div className="match-sudoku-board" role="grid" aria-label="1 versus 1 Sudoku board">
           {grid.length === 9 && grid.map((row, r) => row.map((value, c) => {
-            const key = \`${r}-${c}\`;
+            const key = `${r}-${c}`;
             const chosen = selected?.[0] === r && selected?.[1] === c;
             const fixed = match.puzzle[r]?.[c] !== 0;
-            return <button key={key} type="button" role="gridcell" aria-label={\`Row ${r+1}, column ${c+1}, ${value || "empty"}\`} disabled={Boolean(match.result) || busy || fixed}
-              className={\`match-cell ${c===2||c===5 ? "box-right" : ""} ${r===2||r===5 ? "box-bottom" : ""} ${chosen ? "selected" : ""} ${fixed ? "given" : "editable"} ${conflicts.has(key) ? "conflict" : ""}\`}
+            return <button key={key} type="button" role="gridcell" aria-label={`Row ${r+1}, column ${c+1}, ${value || "empty"}`} disabled={Boolean(match.result) || busy || fixed}
+              className={`match-cell ${c===2||c===5 ? "box-right" : ""} ${r===2||r===5 ? "box-bottom" : ""} ${chosen ? "selected" : ""} ${fixed ? "given" : "editable"} ${conflicts.has(key) ? "conflict" : ""}`}
               onClick={() => setSelected([r,c])}>{value || ""}</button>;
           }))}
         </div>
         {!match.result && <div className="match-number-pad">{[1,2,3,4,5,6,7,8,9].map((digit) => <button type="button" key={digit} onClick={() => enterDigit(digit)} disabled={!selected || busy}>{digit}</button>)}<button type="button" className="match-erase" onClick={eraseCell} disabled={!selected || busy}>Erase</button></div>}
         {busy && complete && <p className="match-submitting"><LoaderCircle size={14}/> Checking your finish with the match server…</p>}
-        {match.result && <div className={\`match-result-banner ${match.result.outcome === "win" ? "won" : "lost"}\`}>
+        {match.result && <div className={`match-result-banner ${match.result.outcome === "win" ? "won" : "lost"}`}>
           <Trophy size={21}/><div><b>{match.result.outcome === "win" ? "You won the race!" : "Your opponent finished first."}</b>
-            <span>{match.result.ratingChange === null ? "Match result recorded. Rating will update when both players have finished." : \`Match Rating ${match.result.ratingChange > 0 ? "+" : ""}${match.result.ratingChange} · now ${match.result.ratingAfter}\`}</span>
+            <span>{match.result.ratingChange === null ? "Match result recorded. Rating will update when both players have finished." : `Match Rating ${match.result.ratingChange > 0 ? "+" : ""}${match.result.ratingChange} · now ${match.result.ratingAfter}`}</span>
             {match.bothFinished && <small>Both players finished · your time ${formatMatchTime(match.result.elapsedSeconds)"} · ${match.result.mistakes} mistakes</small>}
           </div>
         </div>}
